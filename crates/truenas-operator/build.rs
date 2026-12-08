@@ -898,6 +898,12 @@ impl<'a> Transformer<'a> {
                             }
                         }
                     }
+                    // A closed empty object (`EmptyDict`, the "nothing configured" member of a
+                    // union): an object with no fields, not a free-form one.
+                    _ if obj.get("additionalProperties") == Some(&Value::Bool(false)) => {
+                        out.remove("properties");
+                        out.remove("required");
+                    }
                     // A map or a free-form object: keep whatever the user writes.
                     _ => {
                         out.remove("properties");
@@ -1013,7 +1019,8 @@ fn merge_objects(members: &[Value]) -> Value {
                     props.entry(k.clone()).or_default().push(v.clone());
                 }
             }
-            None => preserve = true,
+            // An empty closed object adds nothing; only a free-form member makes the merge opaque.
+            None => preserve |= m[PRESERVE] == true,
         }
         let req: BTreeSet<String> = m["required"]
             .as_array()

@@ -365,3 +365,103 @@ fn milestone_4_storage_and_sharing_kinds_generate() {
         ScrubTask::SERVICE,
     );
 }
+
+#[test]
+fn milestone_4_accounts_and_system_kinds_generate() {
+    use truenas_operator::kinds::{
+        AclTemplate, AcmeDnsAuthenticator, AlertClassesSettings, AlertService, ApiKey,
+        AuditSettings, CatalogSettings, Certificate, DirectoryServicesSettings, FailoverSettings,
+        InitShutdownScript, IpmiLan, Jbof, KerberosKeytab, KerberosRealm, KerberosSettings,
+        KmipSettings, MailSettings, NtpServer, Privilege, ReportingExporter, ReportingSettings,
+        ResilverSettings, SnmpSettings, SupportSettings, SystemAdvancedSettings,
+        SystemDatasetSettings, SystemSecuritySettings, TrueCommandSettings, TrueNasConnectSettings,
+        Tunable, TwoFactorSettings, UpdateSettings, UpsSettings,
+    };
+    let names: Vec<String> = crds().into_iter().filter_map(|c| c.metadata.name).collect();
+    for expected in [
+        "privileges.accounts.truenas.vcc.sh",
+        "apikeys.accounts.truenas.vcc.sh",
+        "twofactorsettings.accounts.truenas.vcc.sh",
+        "acltemplates.accounts.truenas.vcc.sh",
+        "initshutdownscripts.system.truenas.vcc.sh",
+        "ntpservers.system.truenas.vcc.sh",
+        "systemadvancedsettings.system.truenas.vcc.sh",
+        "systemsecuritysettings.system.truenas.vcc.sh",
+        "systemdatasetsettings.system.truenas.vcc.sh",
+        "mailsettings.system.truenas.vcc.sh",
+        "alertservices.system.truenas.vcc.sh",
+        "alertclassessettings.system.truenas.vcc.sh",
+        "snmpsettings.system.truenas.vcc.sh",
+        "upssettings.system.truenas.vcc.sh",
+        "supportsettings.system.truenas.vcc.sh",
+        "updatesettings.system.truenas.vcc.sh",
+        "auditsettings.system.truenas.vcc.sh",
+        "reportingsettings.system.truenas.vcc.sh",
+        "reportingexporters.system.truenas.vcc.sh",
+        "truenasconnectsettings.system.truenas.vcc.sh",
+        "truecommandsettings.system.truenas.vcc.sh",
+        "failoversettings.system.truenas.vcc.sh",
+        "kerberosrealms.system.truenas.vcc.sh",
+        "kerberoskeytabs.system.truenas.vcc.sh",
+        "kerberossettings.system.truenas.vcc.sh",
+        "acmednsauthenticators.system.truenas.vcc.sh",
+        "catalogsettings.system.truenas.vcc.sh",
+        "resilversettings.system.truenas.vcc.sh",
+        "tunables.system.truenas.vcc.sh",
+        "certificates.system.truenas.vcc.sh",
+        "directoryservicessettings.system.truenas.vcc.sh",
+        "kmipsettings.system.truenas.vcc.sh",
+        "jbofs.system.truenas.vcc.sh",
+        "ipmilans.system.truenas.vcc.sh",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "{expected} missing from {names:?}"
+        );
+    }
+    assert_eq!(SystemGeneralSettings::AFTER_UPDATE, [Hook::UiRestart]);
+    assert!(Tunable::METHODS.create.unwrap().job);
+    assert!(Certificate::METHODS.delete.unwrap().job);
+    assert!(SystemSecuritySettings::METHODS.update.unwrap().job);
+    assert_eq!(Certificate::SECRET_BODY, ["/passphrase", "/privatekey"]);
+    assert_eq!(
+        MailSettings::SECRET_BODY,
+        ["/oauth/client_secret", "/oauth/refresh_token", "/pass"]
+    );
+    assert!(
+        AlertService::SECRET_BODY.contains(&"/attributes/url"),
+        "{:?}",
+        AlertService::SECRET_BODY
+    );
+    assert!(ApiKey::SECRET_ENTRY.contains(&"/keyhash"));
+    assert_eq!(KerberosKeytab::SECRET_BODY, ["/file"]);
+    assert!(IpmiLan::METHODS.create.is_none());
+    let _ = (
+        AcmeDnsAuthenticator::SERVICE,
+        AclTemplate::SERVICE,
+        AlertClassesSettings::SERVICE,
+        AuditSettings::SERVICE,
+        CatalogSettings::SERVICE,
+        DirectoryServicesSettings::SERVICE,
+        FailoverSettings::SERVICE,
+        InitShutdownScript::SERVICE,
+        Jbof::SERVICE,
+        KerberosRealm::SERVICE,
+        KerberosSettings::SERVICE,
+        KmipSettings::SERVICE,
+        NtpServer::SERVICE,
+        Privilege::SERVICE,
+        ReportingExporter::SERVICE,
+        ReportingSettings::SERVICE,
+        ResilverSettings::SERVICE,
+        SnmpSettings::SERVICE,
+        SupportSettings::SERVICE,
+        SystemAdvancedSettings::SERVICE,
+        SystemDatasetSettings::SERVICE,
+        TrueCommandSettings::SERVICE,
+        TrueNasConnectSettings::SERVICE,
+        TwoFactorSettings::SERVICE,
+        UpdateSettings::SERVICE,
+        UpsSettings::SERVICE,
+    );
+}

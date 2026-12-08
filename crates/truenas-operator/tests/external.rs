@@ -13,7 +13,8 @@ use truenas_operator::{
     external::{Deletion, External, ExternalContext, JobBracket, NoBracket, call},
     kind::Method,
     kinds::{
-        Dataset, Group, SnapshotTask, SshSettings, SystemGeneralSettings, SystemService, User,
+        Dataset, Group, SnapshotTask, SshSettings, SystemGeneralSettings, SystemService, Tunable,
+        User,
     },
     reconcile::update_with_hooks,
 };
@@ -380,4 +381,44 @@ async fn a_failed_hook_is_reported_as_such() {
             .unwrap_err();
     assert!(matches!(err, Error::Hook { .. }), "{err}");
     assert!(err.to_string().contains("ui-restart"), "{err}");
+}
+
+#[tokio::test]
+async fn a_job_backed_create_is_resumed() {
+    // A generated kind whose create is a job: the id is recorded before the wait, the result is
+    // re-read by id, and a second reconcile with the recorded id checks the job, never
+    // `tunable.create` again (the reconciler's bracket; here the client's `wait_job` on it).
+    let m = MockBox::start().await;
+    m.on("tunable.create", |_| Reply::ok(json!(41)));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_by_jobs = seen.clone();
+    m.on("core.get_jobs", move |_| {
+        assert!(!seen_by_jobs.lock().unwrap().is_empty());
+        Reply::ok(json!([job_item(
+            41,
+            "SUCCESS",
+            json!({"id": 5, "var": "kernel.x", "value": "1"}),
+            None
+        )]))
+    });
+    m.on("tunable.query", |p| {
+        if p[0] == json!([["id", "=", 5]]) {
+            Reply::ok(json!([{"id": 5, "var": "kernel.x", "value": "1", "type": "SYSCTL"}]))
+        } else {
+            Reply::ok(json!([]))
+        }
+    });
+    let cx = context(&m).await;
+    let created = Tunable::create(
+        &cx,
+        json!({"type": "SYSCTL", "var": "kernel.x", "value": "1"}),
+        &mut Recorder(seen.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["id"], 5);
+    assert_eq!(seen.lock().unwrap().as_slice(), [(JobId(41), true)]);
+    let resumed: Value = cx.client.wait_job(JobId(41), None).await.unwrap();
+    assert_eq!(resumed["id"], 5);
+    assert_eq!(params(&m, "tunable.create").len(), 1);
 }

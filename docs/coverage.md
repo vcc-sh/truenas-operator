@@ -8,8 +8,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|
 | Services in the dump | 117 |
 | Kinds | 82 |
-| planned | 41 |
-| implemented | 27 |
+| planned | 7 |
+| implemented | 61 |
 | verified | 14 |
 
 ## `storage.truenas.vcc.sh`
@@ -58,51 +58,51 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `api_key` | collection | `ApiKey` | call |  | planned |
-| `auth.twofactor` | singleton | `TwoFactorSettings` | call |  | planned |
-| `filesystem.acltemplate` | collection | `AclTemplate` | call |  | planned |
+| `api_key` | collection | `ApiKey` | call |  | implemented |
+| `auth.twofactor` | singleton | `TwoFactorSettings` | call |  | implemented |
+| `filesystem.acltemplate` | collection | `AclTemplate` | call |  | implemented |
 | `group` | collection | `Group` | call |  | verified |
-| `privilege` | collection | `Privilege` | call |  | planned |
+| `privilege` | collection | `Privilege` | call |  | implemented |
 | `user` | collection | `User` | call |  | verified |
 
 ## `system.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | planned |
-| `alertclasses` | singleton | `AlertClassesSettings` | call |  | planned |
-| `alertservice` | collection | `AlertService` | call |  | planned |
-| `audit` | singleton | `AuditSettings` | call |  | planned |
-| `catalog` | singleton | `CatalogSettings` | call |  | planned |
-| `certificate` | collection | `Certificate` | job |  | planned |
+| `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | implemented |
+| `alertclasses` | singleton | `AlertClassesSettings` | call |  | implemented |
+| `alertservice` | collection | `AlertService` | call |  | implemented |
+| `audit` | singleton | `AuditSettings` | call |  | implemented |
+| `catalog` | singleton | `CatalogSettings` | call |  | implemented |
+| `certificate` | collection | `Certificate` | job |  | implemented |
 | `cronjob` | collection | `CronTask` | call |  | verified |
-| `directoryservices` | singleton | `DirectoryServicesSettings` | job |  | planned |
-| `failover` | singleton | `FailoverSettings` | call |  | planned |
-| `initshutdownscript` | collection | `InitShutdownScript` | call |  | planned |
-| `ipmi.lan` | collection | `IpmiLan` | call |  | planned |
-| `jbof` | collection | `Jbof` | call |  | planned |
-| `kerberos` | singleton | `KerberosSettings` | call |  | planned |
-| `kerberos.keytab` | collection | `KerberosKeytab` | call |  | planned |
-| `kerberos.realm` | collection | `KerberosRealm` | call |  | planned |
-| `kmip` | singleton | `KmipSettings` | job |  | planned |
-| `mail` | singleton | `MailSettings` | call |  | planned |
-| `pool.resilver` | singleton | `ResilverSettings` | call |  | planned |
-| `reporting` | singleton | `ReportingSettings` | call |  | planned |
-| `reporting.exporters` | collection | `ReportingExporter` | call |  | planned |
+| `directoryservices` | singleton | `DirectoryServicesSettings` | job |  | implemented |
+| `failover` | singleton | `FailoverSettings` | call |  | implemented |
+| `initshutdownscript` | collection | `InitShutdownScript` | call |  | implemented |
+| `ipmi.lan` | collection | `IpmiLan` | call |  | implemented |
+| `jbof` | collection | `Jbof` | call |  | implemented |
+| `kerberos` | singleton | `KerberosSettings` | call |  | implemented |
+| `kerberos.keytab` | collection | `KerberosKeytab` | call |  | implemented |
+| `kerberos.realm` | collection | `KerberosRealm` | call |  | implemented |
+| `kmip` | singleton | `KmipSettings` | job |  | implemented |
+| `mail` | singleton | `MailSettings` | call |  | implemented |
+| `pool.resilver` | singleton | `ResilverSettings` | call |  | implemented |
+| `reporting` | singleton | `ReportingSettings` | call |  | implemented |
+| `reporting.exporters` | collection | `ReportingExporter` | call |  | implemented |
 | `service` | collection | `SystemService` | call |  | verified |
-| `snmp` | singleton | `SnmpSettings` | call |  | planned |
+| `snmp` | singleton | `SnmpSettings` | call |  | implemented |
 | `ssh` | singleton | `SshSettings` | call |  | verified |
-| `support` | singleton | `SupportSettings` | call |  | planned |
-| `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | planned |
+| `support` | singleton | `SupportSettings` | call |  | implemented |
+| `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | implemented |
 | `system.general` | singleton | `SystemGeneralSettings` | call |  | implemented |
-| `system.ntpserver` | collection | `NtpServer` | call |  | planned |
-| `system.security` | singleton | `SystemSecuritySettings` | job |  | planned |
-| `systemdataset` | singleton | `SystemDatasetSettings` | job |  | planned |
-| `tn_connect` | singleton | `TrueNasConnectSettings` | call |  | planned |
-| `truecommand` | singleton | `TrueCommandSettings` | call |  | planned |
-| `tunable` | collection | `Tunable` | job |  | planned |
-| `update` | singleton | `UpdateSettings` | call |  | planned |
-| `ups` | singleton | `UpsSettings` | call |  | planned |
+| `system.ntpserver` | collection | `NtpServer` | call |  | implemented |
+| `system.security` | singleton | `SystemSecuritySettings` | job |  | implemented |
+| `systemdataset` | singleton | `SystemDatasetSettings` | job |  | implemented |
+| `tn_connect` | singleton | `TrueNasConnectSettings` | call |  | implemented |
+| `truecommand` | singleton | `TrueCommandSettings` | call |  | implemented |
+| `tunable` | collection | `Tunable` | job |  | implemented |
+| `update` | singleton | `UpdateSettings` | call |  | implemented |
+| `ups` | singleton | `UpsSettings` | call |  | implemented |
 
 ## `network.truenas.vcc.sh`
 

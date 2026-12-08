@@ -150,6 +150,7 @@ create   = "cloudsync.credentials.create"
 update   = "cloudsync.credentials.update"
 delete   = "cloudsync.credentials.delete"
 entry    = "CredentialsEntry"
+secrets  = ["provider.application_credential_secret", "provider.auth_token", "provider.client_secret", "provider.key", "provider.pass", "provider.secret_access_key", "provider.service_account_credentials", "provider.token"]
 match_by = ["name"]
 status   = "implemented"
 
@@ -545,7 +546,9 @@ create   = "privilege.create"
 update   = "privilege.update"
 delete   = "privilege.delete"
 entry    = "PrivilegeEntry"
-status   = "planned"
+unordered = ["local_groups", "ds_groups", "roles"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "ApiKey"
@@ -558,7 +561,8 @@ create   = "api_key.create"
 update   = "api_key.update"
 delete   = "api_key.delete"
 entry    = "ApiKeyEntry"
-status   = "planned"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "TwoFactorSettings"
@@ -570,7 +574,8 @@ identity = { kind = "singleton" }
 config   = "auth.twofactor.config"
 update   = "auth.twofactor.update"
 entry    = "TwoFactorAuthEntry"
-status   = "planned"
+unordered = ["services"]
+status   = "implemented"
 
 [[kind]]
 kind     = "AclTemplate"
@@ -583,7 +588,8 @@ create   = "filesystem.acltemplate.create"
 update   = "filesystem.acltemplate.update"
 delete   = "filesystem.acltemplate.delete"
 entry    = "ACLTemplateEntry"
-status   = "planned"
+match_by = ["name"]
+status   = "implemented"
 
 # --- system ------------------------------------------------------------------------
 
@@ -612,7 +618,8 @@ create   = "initshutdownscript.create"
 update   = "initshutdownscript.update"
 delete   = "initshutdownscript.delete"
 entry    = "InitShutdownScriptEntry"
-status   = "planned"
+match_by = ["comment"]
+status   = "implemented"
 
 [[kind]]
 kind     = "NtpServer"
@@ -625,7 +632,9 @@ create   = "system.ntpserver.create"
 update   = "system.ntpserver.update"
 delete   = "system.ntpserver.delete"
 entry    = "NTPServerEntry"
-status   = "planned"
+ignore   = ["force"]
+match_by = ["address"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SystemGeneralSettings"
@@ -652,7 +661,9 @@ identity = { kind = "singleton" }
 config   = "system.advanced.config"
 update   = "system.advanced.update"
 entry    = "SystemAdvancedEntry"
-status   = "planned"
+secrets  = ["sed_passwd"]
+unordered = ["syslogservers"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SystemSecuritySettings"
@@ -664,7 +675,7 @@ identity = { kind = "singleton" }
 config   = "system.security.config"
 update   = "system.security.update"
 entry    = "SystemSecurityEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "SystemDatasetSettings"
@@ -676,7 +687,8 @@ identity = { kind = "singleton" }
 config   = "systemdataset.config"
 update   = "systemdataset.update"
 entry    = "SystemDatasetEntry"
-status   = "planned"
+ignore   = ["pool_exclude"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SshSettings"
@@ -701,7 +713,8 @@ identity = { kind = "singleton" }
 config   = "mail.config"
 update   = "mail.update"
 entry    = "MailEntry"
-status   = "planned"
+secrets  = ["pass", "oauth.client_secret", "oauth.refresh_token"]
+status   = "implemented"
 
 [[kind]]
 kind     = "AlertService"
@@ -714,7 +727,9 @@ create   = "alertservice.create"
 update   = "alertservice.update"
 delete   = "alertservice.delete"
 entry    = "AlertServiceEntry"
-status   = "planned"
+secrets  = ["attributes.api_key", "attributes.aws_secret_access_key", "attributes.bot_token", "attributes.password", "attributes.service_key", "attributes.url"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "AlertClassesSettings"
@@ -726,7 +741,7 @@ identity = { kind = "singleton" }
 config   = "alertclasses.config"
 update   = "alertclasses.update"
 entry    = "AlertClassesEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "SnmpSettings"
@@ -738,7 +753,8 @@ identity = { kind = "singleton" }
 config   = "snmp.config"
 update   = "snmp.update"
 entry    = "SNMPEntry"
-status   = "planned"
+secrets  = ["v3_password", "v3_privpassphrase"]
+status   = "implemented"
 
 [[kind]]
 kind     = "UpsSettings"
@@ -750,7 +766,8 @@ identity = { kind = "singleton" }
 config   = "ups.config"
 update   = "ups.update"
 entry    = "UPSEntry"
-status   = "planned"
+secrets  = ["monpwd"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SupportSettings"
@@ -762,7 +779,7 @@ identity = { kind = "singleton" }
 config   = "support.config"
 update   = "support.update"
 entry    = "SupportEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "UpdateSettings"
@@ -774,7 +791,7 @@ identity = { kind = "singleton" }
 config   = "update.config"
 update   = "update.update"
 entry    = "UpdateEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "AuditSettings"
@@ -786,7 +803,7 @@ identity = { kind = "singleton" }
 config   = "audit.config"
 update   = "audit.update"
 entry    = "AuditEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "ReportingSettings"
@@ -798,7 +815,7 @@ identity = { kind = "singleton" }
 config   = "reporting.config"
 update   = "reporting.update"
 entry    = "ReportingEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "ReportingExporter"
@@ -811,7 +828,8 @@ create   = "reporting.exporters.create"
 update   = "reporting.exporters.update"
 delete   = "reporting.exporters.delete"
 entry    = "ReportingExportsEntry"
-status   = "planned"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SystemService"
@@ -834,7 +852,8 @@ identity = { kind = "singleton" }
 config   = "tn_connect.config"
 update   = "tn_connect.update"
 entry    = "TrueNASConnectEntry"
-status   = "planned"
+unordered = ["ips", "interfaces"]
+status   = "implemented"
 
 [[kind]]
 kind     = "TrueCommandSettings"
@@ -846,7 +865,8 @@ identity = { kind = "singleton" }
 config   = "truecommand.config"
 update   = "truecommand.update"
 entry    = "TruecommandEntry"
-status   = "planned"
+secrets  = ["api_key"]
+status   = "implemented"
 
 [[kind]]
 kind     = "FailoverSettings"
@@ -858,7 +878,7 @@ identity = { kind = "singleton" }
 config   = "failover.config"
 update   = "failover.update"
 entry    = "FailoverEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "KerberosRealm"
@@ -871,7 +891,9 @@ create   = "kerberos.realm.create"
 update   = "kerberos.realm.update"
 delete   = "kerberos.realm.delete"
 entry    = "KerberosRealmEntry"
-status   = "planned"
+unordered = ["kdc", "admin_server", "kpasswd_server"]
+match_by = ["realm"]
+status   = "implemented"
 
 [[kind]]
 kind     = "KerberosKeytab"
@@ -884,7 +906,9 @@ create   = "kerberos.keytab.create"
 update   = "kerberos.keytab.update"
 delete   = "kerberos.keytab.delete"
 entry    = "KerberosKeytabEntry"
-status   = "planned"
+secrets  = ["file"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "KerberosSettings"
@@ -896,7 +920,7 @@ identity = { kind = "singleton" }
 config   = "kerberos.config"
 update   = "kerberos.update"
 entry    = "KerberosEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "AcmeDnsAuthenticator"
@@ -909,7 +933,9 @@ create   = "acme.dns.authenticator.create"
 update   = "acme.dns.authenticator.update"
 delete   = "acme.dns.authenticator.delete"
 entry    = "DNSAuthenticatorEntry"
-status   = "planned"
+secrets  = ["attributes.api_key", "attributes.api_token", "attributes.application_key", "attributes.application_secret", "attributes.consumer_key", "attributes.digitalocean_token", "attributes.secret_access_key"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "CatalogSettings"
@@ -921,7 +947,8 @@ identity = { kind = "singleton" }
 config   = "catalog.config"
 update   = "catalog.update"
 entry    = "CatalogEntry"
-status   = "planned"
+unordered = ["preferred_trains"]
+status   = "implemented"
 
 [[kind]]
 kind     = "ResilverSettings"
@@ -933,7 +960,8 @@ identity = { kind = "singleton" }
 config   = "pool.resilver.config"
 update   = "pool.resilver.update"
 entry    = "PoolResilverEntry"
-status   = "planned"
+unordered = ["weekday"]
+status   = "implemented"
 
 [[kind]]
 kind     = "Tunable"
@@ -946,7 +974,8 @@ create   = "tunable.create"
 update   = "tunable.update"
 delete   = "tunable.delete"
 entry    = "TunableEntry"
-status   = "planned"
+match_by = ["type", "var"]
+status   = "implemented"
 
 [[kind]]
 kind     = "Certificate"
@@ -959,7 +988,10 @@ create   = "certificate.create"
 update   = "certificate.update"
 delete   = "certificate.delete"
 entry    = "CertificateEntry"
-status   = "planned"
+secrets  = ["privatekey", "passphrase"]
+ignore   = ["acme_directory_uri", "cert_extensions", "create_type", "csr_id", "dns_mapping", "ec_curve", "tos"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "DirectoryServicesSettings"
@@ -971,7 +1003,9 @@ identity = { kind = "singleton" }
 config   = "directoryservices.config"
 update   = "directoryservices.update"
 entry    = "DirectoryServicesEntry"
-status   = "planned"
+secrets  = ["credential.bindpw", "credential.password"]
+ignore   = ["force"]
+status   = "implemented"
 
 [[kind]]
 kind     = "KmipSettings"
@@ -983,7 +1017,8 @@ identity = { kind = "singleton" }
 config   = "kmip.config"
 update   = "kmip.update"
 entry    = "KMIPEntry"
-status   = "planned"
+ignore   = ["change_server", "force_clear", "validate"]
+status   = "implemented"
 
 [[kind]]
 kind     = "Jbof"
@@ -996,7 +1031,9 @@ create   = "jbof.create"
 update   = "jbof.update"
 delete   = "jbof.delete"
 entry    = "JBOFEntry"
-status   = "planned"
+secrets  = ["mgmt_password"]
+match_by = ["description"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IpmiLan"
@@ -1007,7 +1044,9 @@ service  = "ipmi.lan"
 identity = { field = "id", kind = "integer" }
 update   = "ipmi.lan.update"
 entry    = "IPMILanEntry"
-status   = "planned"
+secrets  = ["password"]
+ignore   = ["apply_remote", "dhcp", "vlan"]
+status   = "implemented"
 
 # --- network -----------------------------------------------------------------------
 
