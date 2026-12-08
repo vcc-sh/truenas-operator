@@ -1,11 +1,13 @@
 //! The client: one WebSocket connection to one box, logged in with an API key.
 
 mod connection;
+mod jobs;
 mod tls;
 
 use std::{fmt, str::FromStr, sync::Arc, time::Duration};
 
 pub(crate) use connection::Connection;
+pub use jobs::{JobHandle, JobProgress};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::RwLock;

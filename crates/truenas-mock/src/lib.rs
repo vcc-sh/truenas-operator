@@ -120,6 +120,16 @@ impl MockBox {
         mock
     }
 
+    /// A second handle on the same server, for a task that pushes events while a test waits.
+    pub fn clone_handle(&self) -> Self {
+        Self {
+            addr: self.addr,
+            state: self.state.clone(),
+            outgoing: self.outgoing.clone(),
+            drop_all: self.drop_all.clone(),
+        }
+    }
+
     /// `ws://127.0.0.1:<port>`, without the API path.
     pub fn url(&self) -> String {
         format!("ws://{}", self.addr)
@@ -305,5 +315,40 @@ fn default_reply(request: &Request) -> Reply {
                 ..ErrorData::default()
             },
         ),
+    }
+}
+
+/// A `core.get_jobs` item with every required field, as the middleware returns it.
+pub fn job_item(id: i64, state: &str, result: Value, error: Option<&str>) -> Value {
+    json!({
+        "id": id,
+        "method": "test.method",
+        "arguments": [],
+        "transient": false,
+        "description": null,
+        "abortable": true,
+        "logs_path": null,
+        "logs_excerpt": null,
+        "progress": { "percent": if state == "RUNNING" { json!(50) } else { json!(100) }, "description": "working", "extra": null },
+        "result": result,
+        "result_encoding_error": null,
+        "error": error,
+        "exception": null,
+        "exc_info": null,
+        "state": state,
+        "time_started": null,
+        "time_finished": null,
+        "credentials": null,
+        "message_ids": [],
+    })
+}
+
+/// A `collection_update` for a job, as `core.get_jobs` events carry it.
+pub fn job_event(id: i64, state: &str, result: Value, error: Option<&str>) -> CollectionUpdate {
+    CollectionUpdate {
+        msg: truenas_api::protocol::UpdateKind::Changed,
+        collection: "core.get_jobs".into(),
+        id: Some(json!(id)),
+        fields: Some(job_item(id, state, result, error)),
     }
 }

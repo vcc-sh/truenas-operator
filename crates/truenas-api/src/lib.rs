@@ -27,7 +27,9 @@ pub mod protocol;
 pub mod secret;
 
 #[cfg(not(truenas_api_fixture))]
-pub use client::{Client, ClientBuilder, Credentials, Endpoint, SessionInfo};
+pub use client::{
+    Client, ClientBuilder, Credentials, Endpoint, JobHandle, JobProgress, SessionInfo,
+};
 #[cfg(not(truenas_api_fixture))]
 pub use error::{ApiError, Error, Result};
 
