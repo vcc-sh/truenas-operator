@@ -7,8 +7,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | | |
 |---|---|
 | Services in the dump | 117 |
-| Kinds | 80 |
-| planned | 80 |
+| Kinds | 82 |
+| planned | 82 |
 | implemented | 0 |
 | verified | 0 |
 
@@ -72,7 +72,6 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | planned |
 | `alertclasses` | singleton | `AlertClassesSettings` | call |  | planned |
 | `alertservice` | collection | `AlertService` | call |  | planned |
-| `app.registry` | collection | `AppRegistry` | call |  | planned |
 | `audit` | singleton | `AuditSettings` | call |  | planned |
 | `catalog` | singleton | `CatalogSettings` | call |  | planned |
 | `certificate` | collection | `Certificate` | job |  | planned |
@@ -122,12 +121,18 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `vm.device` | collection | `VmDevice` | call |  | planned |
 | `vmware` | collection | `VmwareSnapshot` | call |  | planned |
 
+## `apps.truenas.vcc.sh`
+
+| Service | Shape | Kind | Writes | Data | Status |
+|---|---|---|---|---|---|
+| `app` | collection | `App` | job | data-bearing | planned |
+| `app.registry` | collection | `AppRegistry` | call |  | planned |
+| `docker` | singleton | `DockerSettings` | job |  | planned |
+
 ## Left out on purpose
 
 | Service | Shape | Why |
 |---|---|---|
-| `app` | collection | Apps are jobs with compose files as bodies; out of scope for the first release, they deserve their own design. |
-| `docker` | singleton | Docker settings go with apps; out of scope for the first release. |
 | `pool` | collection | Pools are created from disks once, by hand, and never reconciled (the spec has no Pool kind). |
 
 ## Not covered by a kind

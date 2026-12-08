@@ -18,7 +18,7 @@ import os
 import sys
 import tomllib
 
-GROUPS = ("storage", "sharing", "accounts", "system", "network", "virt")
+GROUPS = ("storage", "sharing", "accounts", "system", "network", "virt", "apps")
 WRITES = ("create", "update", "delete", "config")
 REQUIRED = ("kind", "group", "plural", "short", "service", "identity", "entry", "status")
 STATUSES = ("planned", "implemented", "verified")

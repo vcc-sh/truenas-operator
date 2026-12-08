@@ -833,19 +833,6 @@ entry    = "CatalogEntry"
 status   = "planned"
 
 [[kind]]
-kind     = "AppRegistry"
-group    = "system"
-plural   = "appregistries"
-short    = "tnareg"
-service  = "app.registry"
-identity = { field = "id", kind = "integer" }
-create   = "app.registry.create"
-update   = "app.registry.update"
-delete   = "app.registry.delete"
-entry    = "AppRegistryEntry"
-status   = "planned"
-
-[[kind]]
 kind     = "ResilverSettings"
 group    = "system"
 plural   = "resilversettings"
@@ -983,6 +970,47 @@ update   = "ftp.update"
 entry    = "FTPEntry"
 status   = "planned"
 
+# --- apps --------------------------------------------------------------------------
+
+[[kind]]
+kind     = "App"
+group    = "apps"
+plural   = "apps"
+short    = "tnapp"
+service  = "app"
+identity = { field = "id", kind = "name" }
+create   = "app.create"
+update   = "app.update"
+delete   = "app.delete"
+entry    = "AppEntry"
+data_bearing = true
+status   = "planned"
+
+[[kind]]
+kind     = "AppRegistry"
+group    = "apps"
+plural   = "appregistries"
+short    = "tnareg"
+service  = "app.registry"
+identity = { field = "id", kind = "integer" }
+create   = "app.registry.create"
+update   = "app.registry.update"
+delete   = "app.registry.delete"
+entry    = "AppRegistryEntry"
+status   = "planned"
+
+[[kind]]
+kind     = "DockerSettings"
+group    = "apps"
+plural   = "dockersettings"
+short    = "tndock"
+service  = "docker"
+identity = { kind = "singleton" }
+config   = "docker.config"
+update   = "docker.update"
+entry    = "DockerEntry"
+status   = "planned"
+
 # --- virt --------------------------------------------------------------------------
 
 [[kind]]
@@ -1030,11 +1058,3 @@ status   = "planned"
 [[excluded]]
 service = "pool"
 why     = "Pools are created from disks once, by hand, and never reconciled (the spec has no Pool kind)."
-
-[[excluded]]
-service = "app"
-why     = "Apps are jobs with compose files as bodies; out of scope for the first release, they deserve their own design."
-
-[[excluded]]
-service = "docker"
-why     = "Docker settings go with apps; out of scope for the first release."
