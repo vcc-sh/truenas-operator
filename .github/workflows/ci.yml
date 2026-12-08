@@ -1,4 +1,5 @@
-# Checks on every pull request and on master. Nothing here publishes.
+# Checks on every pull request and on master. Nothing here publishes; see publish.yml for the
+# image, chart, binaries and release.
 name: CI
 
 on:
@@ -74,3 +75,27 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
+
+  # The chart's CRD manifest is generated from the operator binary and committed so the chart is
+  # reviewable; this fails when the two drift (fix with `scripts/check-crds.sh --write`).
+  crds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-crds.sh
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: helm lint charts/truenas-operator
+      - run: helm template truenas-operator charts/truenas-operator > /dev/null
+      - run: helm template truenas-operator charts/truenas-operator --set monitoring.serviceMonitor.enabled=true > /dev/null
+      # The release workflow turns this version's CHANGELOG.md section into the chart's changelog
+      # annotation; a version bump without its entry fails here instead of at tag time.
+      - run: scripts/chart-changes.py "$(awk '$1 == "version:" {print $2}' charts/truenas-operator/Chart.yaml)" --check

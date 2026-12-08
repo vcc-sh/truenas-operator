@@ -1,0 +1,73 @@
+image:
+  repository: ghcr.io/vcc-sh/truenas-operator
+  tag: ""          # defaults to v<appVersion>, the release tag; master builds are <short sha> or latest
+  pullPolicy: IfNotPresent
+
+# Install the CustomResourceDefinitions as templates so upgrades update them. Set to false if
+# another release owns them.
+crds:
+  install: true
+
+# How often an in-sync resource is re-checked against the box, for example `5m` or `1h 30m`.
+pollInterval: 5m
+
+logging:
+  # RUST_LOG filter.
+  filter: info,kube=warn
+  # Line format on stdout: json (one object per line, for a log collector) or text.
+  format: json
+
+# The operator's HTTP port: /metrics (OpenMetrics), /healthz and /readyz. Always exposed on a
+# ClusterIP Service named after the release.
+http:
+  port: 8080
+
+# Monitoring-stack integration. Off by default because the ServiceMonitor needs the Prometheus
+# Operator's CRDs, which the cluster may not have.
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # Extra labels, for example the release selector a Prometheus instance matches on.
+    labels: {}
+
+replicaCount: 1
+
+# Annotations on the operator pod, for example a log collector's opt-in marker.
+podAnnotations: {}
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+serviceAccount:
+  create: true
+  name: ""
+
+rbac:
+  # Fold the operator's resources into the built-in `view`, `edit` and `admin` ClusterRoles
+  # through aggregation, so an account bound to `view` can read them and one bound to `edit`
+  # or `admin` can manage them.
+  aggregateToDefaultRoles: true
+
+# The image runs as distroless' `nonroot` user (uid 65532). The uid is stated here as a number
+# because the kubelet cannot verify `runAsNonRoot` against a user known only by name.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
