@@ -1,0 +1,125 @@
+"""Run as `python3 -I scripts/tests/coverage_test.py` from the repository root."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+SCRIPT = os.path.join(HERE, "..", "coverage.py")
+MINI = os.path.join(ROOT, "crates", "truenas-api", "tests", "fixtures", "mini-dump.json")
+
+# The fixture: core.ping (actions only), svc.one.query (+ svc.one.create/update/delete below),
+# svc.two.create (a job, no query). The tests extend it in place as they need.
+ONE_KIND = """
+[[kind]]
+kind = "Thing"
+group = "storage"
+plural = "things"
+short = "tnth"
+service = "svc.one"
+identity = { field = "id", kind = "integer" }
+create = "svc.one.create"
+update = "svc.one.update"
+delete = "svc.one.delete"
+entry = "Entry"
+data_bearing = false
+status = "planned"
+"""
+
+
+def run(kinds_toml: str, *flags: str, dump: str = MINI, out_dir: str | None = None):
+    with tempfile.TemporaryDirectory() as d:
+        kinds = os.path.join(d, "kinds.toml")
+        with open(kinds, "w") as f:
+            f.write(kinds_toml)
+        out = os.path.join(out_dir or d, "coverage.md")
+        r = subprocess.run(
+            [sys.executable, "-I", SCRIPT, dump, kinds, "--output", out, *flags],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        text = open(out).read() if os.path.exists(out) else ""
+        return r, text
+
+
+def dump_with(*method_names: str, job: bool = False) -> str:
+    """The fixture plus empty methods of the given names, written to a temp file."""
+    import json
+
+    with open(MINI) as f:
+        d = json.load(f)
+    for name in method_names:
+        d["methods"].append(
+            {
+                "name": name,
+                "roles": [],
+                "doc": "",
+                "job": job,
+                "schemas": {
+                    "accepts": {"type": "object", "properties": {}, "required": []},
+                    "returns": {"type": "object", "properties": {"result": {"type": "null"}}},
+                },
+            }
+        )
+    fd, path = tempfile.mkstemp(suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    return path
+
+
+class CoverageTest(unittest.TestCase):
+    def setUp(self):
+        self.full = dump_with("svc.one.create", "svc.one.update", "svc.one.delete")
+
+    def tearDown(self):
+        os.unlink(self.full)
+
+    def test_rejects_unknown_method(self):
+        r, _ = run(ONE_KIND.replace("svc.one.delete", "svc.one.destroy"), dump=self.full)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("svc.one.destroy", r.stderr)
+
+    def test_rejects_entry_model_missing(self):
+        r, _ = run(ONE_KIND.replace('entry = "Entry"', 'entry = "Nope"'), dump=self.full)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Nope", r.stderr)
+
+    def test_coverage_marks_job_backed_kinds(self):
+        path = dump_with("svc.one.create", "svc.one.update", "svc.one.delete", job=True)
+        try:
+            r, text = run(ONE_KIND, dump=path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        row = next(line for line in text.splitlines() if "`Thing`" in line)
+        self.assertIn("job", row)
+        r, text = run(ONE_KIND, dump=self.full)
+        row = next(line for line in text.splitlines() if "`Thing`" in line)
+        self.assertNotIn("job", row)
+
+    def test_lists_uncovered_collections(self):
+        # svc.one is a collection with no kind; core and svc.two are actions only.
+        r, text = run("", dump=self.full)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(text, r"`svc\.one`.*uncovered collection")
+        self.assertRegex(text, r"`core`.*actions only")
+        self.assertRegex(text, r"`svc\.two`.*actions only")
+
+    def test_check_mode_detects_stale_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, _ = run(ONE_KIND, dump=self.full, out_dir=d)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r, _ = run(ONE_KIND, "--check", dump=self.full, out_dir=d)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            with open(os.path.join(d, "coverage.md"), "a") as f:
+                f.write("stale\n")
+            r, _ = run(ONE_KIND, "--check", dump=self.full, out_dir=d)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
