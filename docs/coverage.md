@@ -8,8 +8,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|
 | Services in the dump | 117 |
 | Kinds | 82 |
-| planned | 7 |
-| implemented | 61 |
+| planned | 0 |
+| implemented | 68 |
 | verified | 14 |
 
 ## `storage.truenas.vcc.sh`
@@ -108,9 +108,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `ftp` | singleton | `FtpSettings` | call |  | planned |
-| `interface` | collection | `Interface` | call |  | planned |
-| `network.configuration` | singleton | `NetworkSettings` | call |  | planned |
+| `ftp` | singleton | `FtpSettings` | call |  | implemented |
+| `interface` | collection | `Interface` | call |  | implemented (observe-only: an interface change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
+| `network.configuration` | singleton | `NetworkSettings` | call |  | implemented (observe-only: a hostname, gateway or nameserver change can cut the operator off from the box; it gets a design of its own) |
 | `staticroute` | collection | `StaticRoute` | call |  | implemented (observe-only: a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
 
 ## `virt.truenas.vcc.sh`
@@ -119,15 +119,15 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|---|---|---|---|
 | `vm` | collection | `VirtualMachine` | call | data-bearing | verified |
 | `vm.device` | collection | `VmDevice` | call |  | verified |
-| `vmware` | collection | `VmwareSnapshot` | call |  | planned |
+| `vmware` | collection | `VmwareSnapshot` | call |  | implemented |
 
 ## `apps.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `app` | collection | `App` | job | data-bearing | planned |
-| `app.registry` | collection | `AppRegistry` | call |  | planned |
-| `docker` | singleton | `DockerSettings` | job |  | planned |
+| `app` | collection | `App` | job | data-bearing | implemented |
+| `app.registry` | collection | `AppRegistry` | call |  | implemented |
+| `docker` | singleton | `DockerSettings` | job |  | implemented |
 
 ## Left out on purpose
 

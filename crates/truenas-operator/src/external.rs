@@ -137,6 +137,11 @@ pub trait External: Kind {
     fn drift(desired: &Value, observed: &Value) -> Vec<String> {
         compare::diff(desired, observed, &Rules::for_kind::<Self>())
     }
+    /// The observed object as `status.atProvider` shows it, before redaction: the whole entry
+    /// unless the kind keeps less.
+    fn at_provider(observed: Value) -> Value {
+        observed
+    }
 }
 
 /// The external name as the box's identity type.
@@ -173,7 +178,7 @@ fn first_item(result: Value) -> Result<Option<Value>, Error> {
     }
 }
 
-fn is_gone(e: &Error) -> bool {
+pub(crate) fn is_gone(e: &Error) -> bool {
     match e {
         Error::Api(truenas_api::Error::Api(api)) => {
             api.errname.as_deref() == Some("ENOENT")

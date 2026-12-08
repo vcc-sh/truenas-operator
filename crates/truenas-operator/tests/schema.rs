@@ -465,3 +465,43 @@ fn milestone_4_accounts_and_system_kinds_generate() {
         UpsSettings::SERVICE,
     );
 }
+
+#[test]
+fn milestone_4_network_virt_and_apps_kinds_generate() {
+    use truenas_operator::kinds::{
+        App, AppRegistry, DockerSettings, FtpSettings, Interface, NetworkSettings, VmwareSnapshot,
+    };
+    let names: Vec<String> = crds().into_iter().filter_map(|c| c.metadata.name).collect();
+    for expected in [
+        "interfaces.network.truenas.vcc.sh",
+        "networksettings.network.truenas.vcc.sh",
+        "ftpsettings.network.truenas.vcc.sh",
+        "vmwaresnapshots.virt.truenas.vcc.sh",
+        "appregistries.apps.truenas.vcc.sh",
+        "dockersettings.apps.truenas.vcc.sh",
+        "apps.apps.truenas.vcc.sh",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "{expected} missing from {names:?}"
+        );
+    }
+    const { assert!(Interface::OBSERVE_ONLY && NetworkSettings::OBSERVE_ONLY) };
+    const { assert!(!FtpSettings::OBSERVE_ONLY) };
+    assert!(DockerSettings::METHODS.update.unwrap().job);
+    assert_eq!(VmwareSnapshot::SECRET_BODY, ["/password"]);
+    assert_eq!(AppRegistry::SECRET_BODY, ["/password"]);
+    // The hand-written App: a compose string, a name and a wanted state; delete options from
+    // `AppDelete`; data-bearing so cleanup waits for them.
+    const { assert!(App::DATA_BEARING) };
+    let fp = for_provider_schema::<App>();
+    assert_eq!(fp["required"], json!(["compose", "name"]), "{fp}");
+    assert_eq!(
+        fp["properties"]["state"]["enum"],
+        json!(["RUNNING", "STOPPED"]),
+        "{fp}"
+    );
+    let del = &spec_schema::<App>()["properties"]["deleteOptions"]["properties"];
+    assert!(del.get("remove_ix_volumes").is_some(), "{del}");
+    assert!(App::METHODS.create.unwrap().job && App::METHODS.delete.unwrap().job);
+}

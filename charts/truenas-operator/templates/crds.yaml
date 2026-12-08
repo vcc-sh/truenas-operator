@@ -18650,6 +18650,331 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: interfaces.network.truenas.vcc.sh
+spec:
+  group: network.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: Interface
+    plural: interfaces
+    shortNames:
+    - tnif
+    singular: interface
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for InterfaceSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`interface` objects on the box (`InterfaceEntry`). Create virtual interfaces (Link Aggregation, VLAN).'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  aliases:
+                    description: List of IP address aliases to configure on the interface.
+                    items:
+                      properties:
+                        address:
+                          description: The IP address for the failover alias.
+                          type: string
+                        netmask:
+                          description: The network mask in CIDR notation.
+                          type: integer
+                        type:
+                          description: The type of IP address (INET for IPv4, INET6 for IPv6).
+                          enum:
+                          - INET
+                          - INET6
+                          type: string
+                      required:
+                      - address
+                      - netmask
+                      type: object
+                    type: array
+                  bridge_members:
+                    description: List of interfaces to add as members of this bridge.
+                    items:
+                      x-kubernetes-preserve-unknown-fields: true
+                    type: array
+                  description:
+                    description: Human-readable description of the interface.
+                    type: string
+                  enable_learning:
+                    description: Enable MAC address learning for bridge interfaces. When enabled, the bridge learns MAC addresses from incoming frames and builds a forwarding table to optimize traffic flow.
+                    type: boolean
+                  failover_aliases:
+                    description: List of IP aliases for failover configuration. These IPs are assigned to the interface during normal operation and migrate during failover.
+                    items:
+                      properties:
+                        address:
+                          description: The IP address for the failover alias.
+                          type: string
+                        type:
+                          description: The type of IP address (INET for IPv4, INET6 for IPv6).
+                          enum:
+                          - INET
+                          - INET6
+                          type: string
+                      required:
+                      - address
+                      type: object
+                    type: array
+                  failover_critical:
+                    description: Whether this interface is critical for failover functionality. Critical interfaces are monitored for failover events and can trigger failover when they fail.
+                    type: boolean
+                  failover_group:
+                    description: Failover group identifier for clustering. Interfaces in the same group fail over together during failover events.
+                    nullable: true
+                    type: integer
+                  failover_vhid:
+                    description: Virtual Host ID for VRRP failover configuration. Must be unique within the VRRP group and match between failover nodes.
+                    maximum: 255.0
+                    minimum: 1.0
+                    nullable: true
+                    type: integer
+                  failover_virtual_aliases:
+                    description: List of virtual IP aliases for failover configuration. These are shared IPs that float between nodes during failover events.
+                    items:
+                      properties:
+                        address:
+                          description: The IP address for the failover alias.
+                          type: string
+                        type:
+                          description: The type of IP address (INET for IPv4, INET6 for IPv6).
+                          enum:
+                          - INET
+                          - INET6
+                          type: string
+                      required:
+                      - address
+                      type: object
+                    type: array
+                  ipv4_dhcp:
+                    description: Enable IPv4 DHCP for automatic IP address assignment.
+                    type: boolean
+                  ipv6_auto:
+                    description: Enable IPv6 autoconfiguration.
+                    type: boolean
+                  lacpdu_rate:
+                    description: LACP data unit transmission rate. SLOW sends LACPDUs every 30 seconds, FAST sends every 1 second for quicker link failure detection.
+                    enum:
+                    - SLOW
+                    - FAST
+                    nullable: true
+                    type: string
+                  lag_ports:
+                    description: List of interface names to include in the link aggregation group.
+                    items:
+                      type: string
+                    type: array
+                  lag_protocol:
+                    description: Link aggregation protocol to use for bonding interfaces. LACP uses 802.3ad dynamic negotiation, FAILOVER provides active-backup, LOADBALANCE and ROUNDROBIN distribute traffic across links.
+                    enum:
+                    - LACP
+                    - FAILOVER
+                    - LOADBALANCE
+                    - ROUNDROBIN
+                    - NONE
+                    type: string
+                  mtu:
+                    description: Maximum transmission unit size for the interface (68-9216 bytes).
+                    maximum: 9216.0
+                    minimum: 68.0
+                    nullable: true
+                    type: integer
+                  name:
+                    description: Generate a name if not provided based on `type`, e.g. "br0", "bond1", "vlan0".
+                    type: string
+                  stp:
+                    description: Enable Spanning Tree Protocol for bridge interfaces. STP prevents network loops by blocking redundant paths and enables automatic failover when the primary path fails.
+                    type: boolean
+                  type:
+                    description: Type of interface to create.
+                    enum:
+                    - BRIDGE
+                    - LINK_AGGREGATION
+                    - VLAN
+                    type: string
+                  vlan_parent_interface:
+                    description: Parent interface for VLAN configuration.
+                    type: string
+                  vlan_pcp:
+                    description: Priority Code Point for VLAN traffic prioritization (0-7). Values 0-7 map to different QoS priority levels, with 0 being lowest and 7 highest priority.
+                    maximum: 7.0
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  vlan_tag:
+                    description: VLAN tag number (1-4094).
+                    maximum: 4094.0
+                    minimum: 1.0
+                    type: integer
+                  xmit_hash_policy:
+                    description: Transmit hash policy for load balancing in link aggregation. LAYER2 uses MAC addresses, LAYER2+3 adds IP addresses, and LAYER3+4 includes TCP/UDP ports for distribution.
+                    enum:
+                    - LAYER2
+                    - LAYER2+3
+                    - LAYER3+4
+                    nullable: true
+                    type: string
+                required:
+                - type
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - Observe
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: Interface
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: staticroutes.network.truenas.vcc.sh
 spec:
   group: network.truenas.vcc.sh
@@ -18831,6 +19156,1022 @@ spec:
         required:
         - spec
         title: StaticRoute
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: networksettings.network.truenas.vcc.sh
+spec:
+  group: network.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: NetworkSettings
+    plural: networksettings
+    shortNames:
+    - tnnet
+    singular: networksettings
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for NetworkSettingsSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`network.configuration` objects on the box (`NetworkConfigurationEntry`). Update Network Configuration Service configuration.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  activity:
+                    description: Network activity filtering configuration.
+                    properties:
+                      activities:
+                        description: Array of network activity types to allow or deny.
+                        items:
+                          type: string
+                        type: array
+                      type:
+                        description: Whether to allow or deny the specified network activities.
+                        enum:
+                        - ALLOW
+                        - DENY
+                        type: string
+                    required:
+                    - type
+                    type: object
+                  domain:
+                    description: System domain name.
+                    type: string
+                  domains:
+                    description: Additional domain names for DNS search.
+                    items:
+                      type: string
+                    type: array
+                  hostname:
+                    description: System hostname.
+                    type: string
+                  hostname_b:
+                    description: Hostname for the second controller in HA configurations or `null`.
+                    nullable: true
+                    type: string
+                  hostname_virtual:
+                    description: Virtual hostname for HA configurations or `null`.
+                    nullable: true
+                    type: string
+                  hosts:
+                    description: Static host entries to add to the hosts file.
+                    items:
+                      type: string
+                    type: array
+                  httpproxy:
+                    description: Must be provided if a proxy is to be used for network operations.
+                    type: string
+                  ipv4gateway:
+                    description: Used instead of the default gateway provided by DHCP.
+                    type: string
+                  ipv6gateway:
+                    description: IPv6 default gateway address.
+                    type: string
+                  nameserver1:
+                    description: Primary DNS server.
+                    type: string
+                  nameserver2:
+                    description: Secondary DNS server.
+                    type: string
+                  nameserver3:
+                    description: Tertiary DNS server.
+                    type: string
+                  service_announcement:
+                    description: Determines the broadcast protocols that will be used to advertise the server.
+                    properties:
+                      mdns:
+                        description: Enable multicast DNS service announcements for enabled services.
+                        type: boolean
+                      netbios:
+                        description: Enable the NetBIOS name server (NBNS) which starts concurrently with the SMB service. SMB clients will only perform NBNS lookups if SMB1 is enabled. NBNS may be required for legacy SMB clients.
+                        type: boolean
+                      wsd:
+                        description: Enable Web Service Discovery support.
+                        type: boolean
+                    type: object
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - Observe
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: NetworkSettings
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ftpsettings.network.truenas.vcc.sh
+spec:
+  group: network.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: FtpSettings
+    plural: ftpsettings
+    shortNames:
+    - tnftp
+    singular: ftpsettings
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for FtpSettingsSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`ftp` objects on the box (`FTPEntry`). Update ftp service configuration.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  anonpath:
+                    description: Filesystem path for anonymous FTP users. `null` to use the default anonymous FTP directory.
+                    nullable: true
+                    type: string
+                  anonuserbw:
+                    description: Maximum upload bandwidth in KiB/s for anonymous users. 0 means unlimited.
+                    minimum: 0.0
+                    type: integer
+                  anonuserdlbw:
+                    description: Maximum download bandwidth in KiB/s for anonymous users. 0 means unlimited.
+                    minimum: 0.0
+                    type: integer
+                  banner:
+                    description: Welcome message displayed to FTP clients upon connection.
+                    type: string
+                  clients:
+                    description: Maximum number of simultaneous client connections allowed.
+                    maximum: 10000.0
+                    minimum: 1.0
+                    type: integer
+                  defaultroot:
+                    description: Whether to restrict users to their home directories (chroot jail).
+                    type: boolean
+                  dirmask:
+                    description: Default Unix permissions (umask) for directories created by FTP users.
+                    type: string
+                  filemask:
+                    description: Default Unix permissions (umask) for files created by FTP users.
+                    type: string
+                  fxp:
+                    description: Whether to enable File eXchange Protocol (FXP) for server-to-server transfers.
+                    type: boolean
+                  ident:
+                    description: Whether to perform RFC 1413 ident lookups on connecting clients.
+                    type: boolean
+                  ipconnections:
+                    description: Maximum number of connections allowed from a single IP address. 0 means unlimited.
+                    maximum: 1000.0
+                    minimum: 0.0
+                    type: integer
+                  localuserbw:
+                    description: Maximum upload bandwidth in KiB/s for local users. 0 means unlimited.
+                    minimum: 0.0
+                    type: integer
+                  localuserdlbw:
+                    description: Maximum download bandwidth in KiB/s for local users. 0 means unlimited.
+                    minimum: 0.0
+                    type: integer
+                  loginattempt:
+                    description: Maximum number of failed login attempts before blocking an IP address. 0 disables this limit.
+                    maximum: 1000.0
+                    minimum: 0.0
+                    type: integer
+                  masqaddress:
+                    description: Public IP address to advertise to clients for passive mode connections when behind NAT.
+                    type: string
+                  onlyanonymous:
+                    description: Whether to allow only anonymous FTP access, disabling authenticated user login.
+                    type: boolean
+                  onlylocal:
+                    description: Whether to allow only local system users to login, disabling anonymous access.
+                    type: boolean
+                  options:
+                    description: Additional ProFTPD configuration directives to include in the server configuration. Manual directives may render the FTP service non-functional and should be used with caution.
+                    type: string
+                  passiveportsmax:
+                    description: Maximum port number for passive mode data connections. Must be 0 or between 1024-65535.
+                    type: integer
+                  passiveportsmin:
+                    description: Minimum port number for passive mode data connections. Must be 0 or between 1024-65535.
+                    type: integer
+                  port:
+                    description: TCP port number on which the FTP service listens for incoming connections.
+                    maximum: 65535.0
+                    minimum: 1.0
+                    type: integer
+                  resume:
+                    description: Whether to allow clients to resume interrupted file transfers.
+                    type: boolean
+                  reversedns:
+                    description: Whether to perform reverse DNS lookups on client IP addresses for logging.
+                    type: boolean
+                  ssltls_certificate:
+                    description: ID of the certificate to use for TLS/SSL connections. `null` to use the default system certificate.
+                    nullable: true
+                    type: integer
+                  timeout:
+                    description: Idle timeout in seconds before disconnecting inactive clients. 0 disables timeout.
+                    maximum: 10000.0
+                    minimum: 0.0
+                    type: integer
+                  timeout_notransfer:
+                    description: Timeout in seconds for clients that connect but do not transfer data. 0 disables timeout.
+                    maximum: 10000.0
+                    minimum: 0.0
+                    type: integer
+                  tls:
+                    description: Whether to enable TLS/SSL encryption for FTP connections.
+                    type: boolean
+                  tls_opt_allow_client_renegotiations:
+                    description: Whether to allow TLS clients to initiate renegotiation of the TLS connection.
+                    type: boolean
+                  tls_opt_allow_dot_login:
+                    description: Whether to allow .ftpaccess files to override TLS requirements for specific users.
+                    type: boolean
+                  tls_opt_allow_per_user:
+                    description: Whether to allow per-user TLS configuration overrides.
+                    type: boolean
+                  tls_opt_common_name_required:
+                    description: Whether to require client certificates to have a Common Name field.
+                    type: boolean
+                  tls_opt_dns_name_required:
+                    description: Whether to require client certificates to contain a DNS name in the Subject Alternative Name extension. The `reversedns` setting must also be enabled.
+                    type: boolean
+                  tls_opt_enable_diags:
+                    description: Whether to enable detailed TLS diagnostic logging.
+                    type: boolean
+                  tls_opt_export_cert_data:
+                    description: Whether to export client certificate data to environment variables.
+                    type: boolean
+                  tls_opt_ip_address_required:
+                    description: Whether to require client certificates to contain an IP address in the Subject Alternative Name extension.
+                    type: boolean
+                  tls_opt_no_empty_fragments:
+                    description: Whether to disable empty TLS record fragments to improve compatibility with some clients. Disabling increases vulnerability to some attack vectors.
+                    type: boolean
+                  tls_opt_no_session_reuse_required:
+                    description: Whether to disable the requirement for TLS session reuse.
+                    type: boolean
+                  tls_opt_stdenvvars:
+                    description: Whether to export standard TLS environment variables for use by external programs.
+                    type: boolean
+                  tls_policy:
+                    description: 'TLS policy for connections. Values include: `"on"` (required), `"off"` (disabled), `"data"` (data only), `"auth"` (authentication only), `"ctrl"` (control only), or combinations with `+` and `!` modifiers.'
+                    enum:
+                    - ''
+                    - "on"
+                    - "off"
+                    - data
+                    - '!data'
+                    - auth
+                    - ctrl
+                    - ctrl+data
+                    - ctrl+!data
+                    - auth+data
+                    - auth+!data
+                    type: string
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: FtpSettings
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appregistries.apps.truenas.vcc.sh
+spec:
+  group: apps.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: AppRegistry
+    plural: appregistries
+    shortNames:
+    - tnareg
+    singular: appregistry
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for AppRegistrySpec via `CustomResource`
+        properties:
+          spec:
+            description: '`app.registry` objects on the box (`AppRegistryEntry`). Create an app registry entry.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  description:
+                    description: Optional description of the container registry or `null`.
+                    nullable: true
+                    type: string
+                  name:
+                    description: Human-readable name for the container registry.
+                    type: string
+                  password:
+                    description: Write-only; give the value through `passwordSecretRef`.
+                    maxLength: 0
+                    type: string
+                  passwordSecretRef:
+                    description: Secret in this namespace holding the value of `password`.
+                    properties:
+                      key:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                  uri:
+                    description: Container registry URI endpoint (defaults to Docker Hub).
+                    type: string
+                  username:
+                    description: Username for registry authentication (masked for security).
+                    type: string
+                required:
+                - name
+                - username
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: AppRegistry
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: dockersettings.apps.truenas.vcc.sh
+spec:
+  group: apps.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: DockerSettings
+    plural: dockersettings
+    shortNames:
+    - tndock
+    singular: dockersettings
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for DockerSettingsSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`docker` objects on the box (`DockerEntry`). Update Docker service configuration.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  address_pools:
+                    description: Array of network address pools for container networking.
+                    items:
+                      properties:
+                        base:
+                          description: Base network address with prefix for the pool.
+                          type: string
+                        size:
+                          description: Subnet size for networks allocated from this pool.
+                          minimum: 1.0
+                          type: integer
+                      required:
+                      - base
+                      - size
+                      type: object
+                    type: array
+                  cidr_v6:
+                    description: IPv6 CIDR block for Docker container networking.
+                    type: string
+                  enable_image_updates:
+                    description: Whether automatic Docker image updates are enabled.
+                    type: boolean
+                  insecure_registry_mirrors:
+                    description: Array of insecure (HTTP) registry mirror URLs.
+                    items:
+                      maxLength: 2083
+                      minLength: 1
+                      type: string
+                    type: array
+                  migrate_applications:
+                    description: Whether to migrate existing applications when changing pools.
+                    type: boolean
+                  nvidia:
+                    description: Whether NVIDIA GPU support is enabled for containers.
+                    type: boolean
+                  pool:
+                    description: Storage pool used for Docker or `null` if not configured.
+                    minLength: 1
+                    nullable: true
+                    type: string
+                  secure_registry_mirrors:
+                    description: Array of secure (HTTPS) registry mirror URLs.
+                    items:
+                      maxLength: 2083
+                      minLength: 1
+                      type: string
+                    type: array
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: DockerSettings
         type: object
     served: true
     storage: true
@@ -19541,6 +20882,219 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: vmwaresnapshots.virt.truenas.vcc.sh
+spec:
+  group: virt.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: VmwareSnapshot
+    plural: vmwaresnapshots
+    shortNames:
+    - tnvmw
+    singular: vmwaresnapshot
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for VmwareSnapshotSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`vmware` objects on the box (`VMWareEntry`). Create VMWare snapshot.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  datastore:
+                    description: Valid datastore name which exists on the VMWare host.
+                    type: string
+                  filesystem:
+                    description: ZFS filesystem or dataset to use for VMware storage.
+                    type: string
+                  hostname:
+                    description: Valid IP address / hostname of a VMWare host. When clustering, this is the vCenter server for the cluster.
+                    type: string
+                  password:
+                    description: Write-only; give the value through `passwordSecretRef`.
+                    maxLength: 0
+                    type: string
+                  passwordSecretRef:
+                    description: Secret in this namespace holding the value of `password`.
+                    properties:
+                      key:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                  username:
+                    description: Credentials used to authorize access to the VMWare host.
+                    type: string
+                required:
+                - datastore
+                - filesystem
+                - hostname
+                - username
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: VmwareSnapshot
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: systemservices.system.truenas.vcc.sh
 spec:
   group: system.truenas.vcc.sh
@@ -19735,6 +21289,226 @@ spec:
         required:
         - spec
         title: SystemService
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: apps.apps.truenas.vcc.sh
+spec:
+  group: apps.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: App
+    plural: apps
+    shortNames:
+    - tnapp
+    singular: app
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for AppSpec via `CustomResource`
+        properties:
+          spec:
+            description: 'A custom application (`app`): a compose file and whether it runs.'
+            properties:
+              deleteOptions:
+                description: |-
+                  Options passed verbatim to the delete call. A data-bearing kind is deleted only
+                  when this is present.
+                nullable: true
+                properties:
+                  force_remove_custom_app:
+                    description: Remove a custom app even when the box thinks it holds important data.
+                    nullable: true
+                    type: boolean
+                  force_remove_ix_volumes:
+                    description: Remove the TrueNAS-managed volumes even when they hold data.
+                    nullable: true
+                    type: boolean
+                  remove_images:
+                    description: Remove the Docker images the app used.
+                    nullable: true
+                    type: boolean
+                  remove_ix_volumes:
+                    description: Remove the TrueNAS-managed volumes.
+                    nullable: true
+                    type: boolean
+                type: object
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  compose:
+                    description: The compose file, as YAML. Compared parsed, so formatting does not count as drift.
+                    type: string
+                  name:
+                    description: The app's name on the box; its external name.
+                    type: string
+                  state:
+                    default: RUNNING
+                    description: Whether the app should run.
+                    enum:
+                    - RUNNING
+                    - STOPPED
+                    type: string
+                required:
+                - compose
+                - name
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: App
         type: object
     served: true
     storage: true

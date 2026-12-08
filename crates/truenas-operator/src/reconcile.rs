@@ -339,7 +339,8 @@ fn create_only<K: Kind>(pointer: &str) -> bool {
 }
 
 /// An observed box object as `status.atProvider` may show it: secret fields redacted.
-pub fn at_provider<K: Kind>(mut observed: Value) -> Value {
+pub fn at_provider<K: External>(observed: Value) -> Value {
+    let mut observed = K::at_provider(observed);
     redact(&mut observed, K::SECRET_ENTRY);
     redact(&mut observed, K::SECRET_BODY);
     observed

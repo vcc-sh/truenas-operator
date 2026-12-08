@@ -13,8 +13,8 @@ use truenas_operator::{
     external::{Deletion, External, ExternalContext, JobBracket, NoBracket, call},
     kind::Method,
     kinds::{
-        Dataset, Group, SnapshotTask, SshSettings, SystemGeneralSettings, SystemService, Tunable,
-        User,
+        App, Dataset, Group, SnapshotTask, SshSettings, SystemGeneralSettings, SystemService,
+        Tunable, User,
     },
     reconcile::update_with_hooks,
 };
@@ -421,4 +421,129 @@ async fn a_job_backed_create_is_resumed() {
     let resumed: Value = cx.client.wait_job(JobId(41), None).await.unwrap();
     assert_eq!(resumed["id"], 5);
     assert_eq!(params(&m, "tunable.create").len(), 1);
+}
+
+const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n    ports:\n      - 8080:80\n";
+
+fn app_entry(state: &str, image: &str) -> Value {
+    json!({
+        "name": "web", "id": "web", "state": state, "custom_app": true,
+        "version": "1.0.0", "human_version": "1.0.0", "upgrade_available": false,
+        "image_updates_available": false, "migrated": false,
+        "metadata": {"name": "custom-app", "huge": "..."},
+        "active_workloads": {"containers": 1, "used_ports": [], "used_host_ips": [],
+            "container_details": [], "volumes": [], "images": [], "networks": []},
+        "notes": null, "portals": {},
+        "version_details": {"big": "..."},
+        "config": {"services": {"web": {"image": image, "ports": ["8080:80"]}}}
+    })
+}
+
+/// A mock box with one custom app `web`, whose compose and state the handlers report.
+fn app_box(m: &MockBox, state: &'static str, image: &'static str) {
+    m.on("app.query", move |p| {
+        assert_eq!(
+            p[1],
+            json!({"extra": {"retrieve_config": true}}),
+            "config must be retrieved"
+        );
+        if p[0] == json!([["name", "=", "web"]]) {
+            Reply::ok(json!([app_entry(state, image)]))
+        } else {
+            Reply::ok(json!([]))
+        }
+    });
+    m.on("core.get_jobs", |p| {
+        let id = p[0][0][2].as_i64().unwrap();
+        Reply::ok(json!([job_item(id, "SUCCESS", json!(true), None)]))
+    });
+}
+
+#[tokio::test]
+async fn an_edited_compose_updates_once() {
+    let m = MockBox::start().await;
+    app_box(&m, "RUNNING", "nginx:1.26");
+    m.on("app.update", |_| Reply::ok(json!(71)));
+    let cx = context(&m).await;
+    let desired = json!({"name": "web", "compose": COMPOSE, "state": "RUNNING"});
+    let observed = App::observe(&cx, "web").await.unwrap().unwrap();
+    // The image differs once the compose is parsed; the state matches.
+    assert_eq!(App::drift(&desired, &observed), ["/compose"]);
+    let body = truenas_operator::compare::update_body(&desired, &["/compose".to_string()]);
+    App::update(&cx, "web", body).await.unwrap();
+    assert_eq!(
+        params(&m, "app.update"),
+        [vec![
+            json!("web"),
+            json!({"custom_compose_config_string": COMPOSE})
+        ]]
+    );
+    assert!(params(&m, "app.start").is_empty() && params(&m, "app.stop").is_empty());
+    // The same compose, differently formatted, is no drift.
+    let same = json!({"name": "web", "compose": "services: {web: {image: nginx:1.26, ports: ['8080:80']}}", "state": "RUNNING"});
+    assert!(App::drift(&same, &observed).is_empty());
+}
+
+#[tokio::test]
+async fn state_changes_start_or_stop() {
+    let m = MockBox::start().await;
+    app_box(&m, "RUNNING", "nginx:1.27");
+    m.on("app.stop", |_| Reply::ok(json!(72)));
+    m.on("app.start", |_| Reply::ok(json!(73)));
+    let cx = context(&m).await;
+    let desired = json!({"name": "web", "compose": COMPOSE, "state": "STOPPED"});
+    let observed = App::observe(&cx, "web").await.unwrap().unwrap();
+    assert_eq!(App::drift(&desired, &observed), ["/state"]);
+    let body = truenas_operator::compare::update_body(&desired, &["/state".to_string()]);
+    App::update(&cx, "web", body).await.unwrap();
+    assert_eq!(params(&m, "app.stop"), [vec![json!("web")]]);
+    assert!(params(&m, "app.update").is_empty());
+    // A crashed app matches neither state, so a wanted RUNNING restarts it.
+    let crashed = app_entry("CRASHED", "nginx:1.27");
+    let running = json!({"name": "web", "compose": COMPOSE, "state": "RUNNING"});
+    assert_eq!(App::drift(&running, &crashed), ["/state"]);
+    // DEPLOYING counts as running; a default state is RUNNING.
+    let deploying = app_entry("DEPLOYING", "nginx:1.27");
+    assert!(App::drift(&json!({"name": "web", "compose": COMPOSE}), &deploying).is_empty());
+    // Status keeps the summary, not the compose or the catalog metadata.
+    let at = App::at_provider(crashed);
+    assert_eq!(at["state"], "CRASHED");
+    assert!(
+        at.get("config").is_none() && at.get("metadata").is_none(),
+        "{at}"
+    );
+    assert!(at.get("active_workloads").is_some() && at.get("portals").is_some());
+}
+
+#[tokio::test]
+async fn a_custom_app_is_created_as_such() {
+    let m = MockBox::start().await;
+    app_box(&m, "RUNNING", "nginx:1.27");
+    m.on("app.create", |_| Reply::ok(json!(74)));
+    m.on("app.delete", |_| Reply::ok(json!(75)));
+    let cx = context(&m).await;
+    let created = App::create(
+        &cx,
+        json!({"name": "web", "compose": COMPOSE, "state": "RUNNING"}),
+        &mut NoBracket,
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["name"], "web");
+    assert_eq!(
+        params(&m, "app.create"),
+        [vec![
+            json!({"custom_app": true, "app_name": "web", "custom_compose_config_string": COMPOSE})
+        ]]
+    );
+    assert_eq!(
+        App::delete(&cx, "web", Some(json!({"remove_ix_volumes": true})))
+            .await
+            .unwrap(),
+        Deletion::Deleted
+    );
+    assert_eq!(
+        params(&m, "app.delete"),
+        [vec![json!("web"), json!({"remove_ix_volumes": true})]]
+    );
 }

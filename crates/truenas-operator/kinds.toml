@@ -1061,7 +1061,9 @@ create   = "interface.create"
 update   = "interface.update"
 delete   = "interface.delete"
 entry    = "InterfaceEntry"
-status   = "planned"
+match_by = ["name"]
+observe_only = "an interface change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own"
+status   = "implemented"
 
 [[kind]]
 kind     = "StaticRoute"
@@ -1088,7 +1090,9 @@ identity = { kind = "singleton" }
 config   = "network.configuration.config"
 update   = "network.configuration.update"
 entry    = "NetworkConfigurationEntry"
-status   = "planned"
+unordered = ["domains"]
+observe_only = "a hostname, gateway or nameserver change can cut the operator off from the box; it gets a design of its own"
+status   = "implemented"
 
 [[kind]]
 kind     = "FtpSettings"
@@ -1100,7 +1104,7 @@ identity = { kind = "singleton" }
 config   = "ftp.config"
 update   = "ftp.update"
 entry    = "FTPEntry"
-status   = "planned"
+status   = "implemented"
 
 # --- apps --------------------------------------------------------------------------
 
@@ -1110,13 +1114,14 @@ group    = "apps"
 plural   = "apps"
 short    = "tnapp"
 service  = "app"
-identity = { field = "id", kind = "name" }
+identity = { kind = "custom" }
 create   = "app.create"
 update   = "app.update"
 delete   = "app.delete"
 entry    = "AppEntry"
 data_bearing = true
-status   = "planned"
+delete_options = "AppDelete"
+status   = "implemented"
 
 [[kind]]
 kind     = "AppRegistry"
@@ -1129,7 +1134,9 @@ create   = "app.registry.create"
 update   = "app.registry.update"
 delete   = "app.registry.delete"
 entry    = "AppRegistryEntry"
-status   = "planned"
+secrets  = ["password"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "DockerSettings"
@@ -1141,7 +1148,9 @@ identity = { kind = "singleton" }
 config   = "docker.config"
 update   = "docker.update"
 entry    = "DockerEntry"
-status   = "planned"
+ignore   = ["migrate_applications"]
+unordered = ["address_pools", "secure_registry_mirrors", "insecure_registry_mirrors"]
+status   = "implemented"
 
 # --- virt --------------------------------------------------------------------------
 
@@ -1188,7 +1197,9 @@ create   = "vmware.create"
 update   = "vmware.update"
 delete   = "vmware.delete"
 entry    = "VMWareEntry"
-status   = "planned"
+secrets  = ["password"]
+match_by = ["hostname", "datastore"]
+status   = "implemented"
 
 # --- left out on purpose ------------------------------------------------------
 
