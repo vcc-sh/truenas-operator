@@ -37,9 +37,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --all-features
       - name: Test the API generator against its fixture
-        run: cargo test -p truenas-api
+        run: cargo test -p truenas-api --all-features
         env:
           TRUENAS_API_SPEC: tests/fixtures/mini-dump.json
       - name: Secret-valued fields are all decided
@@ -64,7 +64,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-udeps
-      - run: cargo udeps --workspace --all-targets
+      - run: cargo udeps --workspace --all-targets --all-features
 
   audit:
     runs-on: ubuntu-latest
