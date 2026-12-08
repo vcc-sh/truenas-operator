@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use truenas_api::{Client, Credentials, Endpoint, secret::Secret};
 
-use crate::{call::CallArgs, jobs::JobsArgs, output::Output};
+use crate::{call::CallArgs, export::ExportArgs, jobs::JobsArgs, output::Output};
 
 #[derive(Parser, Debug)]
 #[command(name = "truenasctl", version, about, propagate_version = true)]
@@ -28,6 +28,8 @@ pub enum Command {
     Call(CallArgs),
     /// List, wait for, abort, or read the logs of jobs.
     Jobs(JobsArgs),
+    /// Write every managed object of the box as YAML files, secrets redacted.
+    Export(ExportArgs),
 }
 
 /// Where the box is and who logs in. The API key comes from `TRUENAS_API_KEY` or a file,

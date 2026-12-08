@@ -183,6 +183,26 @@ impl External for App {
         Ok(result.as_array().and_then(|a| a.first().cloned()))
     }
 
+    /// Custom apps only: a catalog app is installed from a catalog with its own values, which
+    /// this kind does not model.
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        let result = read(
+            cx,
+            &QUERY,
+            vec![json!([]), json!({"extra": {"retrieve_config": true}})],
+        )
+        .await?;
+        Ok(result
+            .as_array()
+            .map(|apps| {
+                apps.iter()
+                    .filter(|a| a["custom_app"] == true)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn find(cx: &ExternalContext, desired: &Value) -> Result<Option<Value>, Error> {
         match desired["name"].as_str() {
             Some(name) => Self::observe(cx, name).await,

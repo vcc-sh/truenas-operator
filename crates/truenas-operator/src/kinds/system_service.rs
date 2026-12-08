@@ -126,6 +126,11 @@ impl External for SystemService {
         Ok(result.as_array().and_then(|a| a.first().cloned()))
     }
 
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        let result = read(cx, &QUERY, vec![json!([]), json!({})]).await?;
+        Ok(result.as_array().cloned().unwrap_or_default())
+    }
+
     async fn find(cx: &ExternalContext, desired: &Value) -> Result<Option<Value>, Error> {
         match desired["service"].as_str() {
             Some(name) => Self::observe(cx, name).await,

@@ -9,6 +9,7 @@ use tracing_subscriber::EnvFilter;
 
 mod call;
 mod cli;
+mod export;
 mod info;
 mod jobs;
 mod output;
@@ -62,7 +63,7 @@ async fn run(cli: Cli) -> Result<()> {
     // Everything that can be checked offline happens before the connection is opened.
     let prepared = match &cli.command {
         Command::Call(args) => Some(call::prepare(args)?),
-        Command::Info | Command::Jobs(_) => None,
+        Command::Info | Command::Jobs(_) | Command::Export(_) => None,
     };
     let client = cli.connection.connect().await?;
     let result = match (&cli.command, prepared) {
@@ -71,6 +72,10 @@ async fn run(cli: Cli) -> Result<()> {
             call::run(&client, args, prepared, cli.output).await
         }
         (Command::Jobs(args), _) => jobs::run(&client, args, cli.output).await,
+        (Command::Export(_), _) => match cli.command {
+            Command::Export(args) => export::run_export(&client, args).await,
+            _ => unreachable!("matched above"),
+        },
         (Command::Call(_), None) => unreachable!("call is prepared before connecting"),
     };
     // Closing is a courtesy to the box; the command's own outcome is what matters.

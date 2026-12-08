@@ -548,3 +548,40 @@ async fn a_custom_app_is_created_as_such() {
         [vec![json!("web"), json!({"remove_ix_volumes": true})]]
     );
 }
+
+#[tokio::test]
+async fn list_reads_every_entry_once() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.query", |p| {
+        assert_eq!(p[0], json!([]), "a list sends no filters");
+        Reply::ok(
+            json!([{"id": "tank", "name": "tank"}, {"id": "tank/media", "name": "tank/media"}]),
+        )
+    });
+    m.on("ssh.config", |_| Reply::ok(json!({"tcpport": 22})));
+    m.on("service.query", |_| {
+        Reply::ok(json!([{"id": 1, "service": "ssh", "enable": true, "state": "RUNNING"}]))
+    });
+    m.on("app.query", |_| {
+        Reply::ok(json!([
+            {"name": "plex", "custom_app": false, "state": "RUNNING"},
+            {"name": "mine", "custom_app": true, "state": "RUNNING", "config": {"services": {}}}
+        ]))
+    });
+    let cx = context(&m).await;
+    let datasets = Dataset::list(&cx).await.unwrap();
+    assert_eq!(datasets.len(), 2);
+    assert_eq!(params(&m, "pool.dataset.query").len(), 1);
+    assert_eq!(
+        SshSettings::list(&cx).await.unwrap(),
+        vec![json!({"tcpport": 22})]
+    );
+    assert_eq!(SystemService::list(&cx).await.unwrap().len(), 1);
+    let apps = App::list(&cx).await.unwrap();
+    assert_eq!(
+        apps.len(),
+        1,
+        "catalog apps are not custom resources: {apps:?}"
+    );
+    assert_eq!(apps[0]["name"], "mine");
+}

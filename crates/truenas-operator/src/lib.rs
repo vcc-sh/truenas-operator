@@ -23,7 +23,10 @@ pub mod external;
 pub mod hooks;
 pub mod http;
 pub mod kind;
+#[macro_use]
 pub mod kinds;
+// After `kinds`: `export` uses the generated `for_each_kind!`, which is textually scoped.
+pub mod export;
 pub mod logging;
 pub mod metrics;
 pub mod provider;

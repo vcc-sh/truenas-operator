@@ -131,6 +131,9 @@ pub trait External: Kind {
         external: &str,
         options: Option<Value>,
     ) -> impl Future<Output = Result<Deletion, Error>> + Send;
+    /// Every object of the kind the box has: the entries of a collection, the one object of a
+    /// singleton.
+    fn list(cx: &ExternalContext) -> impl Future<Output = Result<Vec<Value>, Error>> + Send;
     /// The external name of an observed object: its identity field, integers as decimal strings.
     fn external_name_of(observed: &Value) -> Option<String>;
     /// Pointers of the desired fields the observed object does not match.
@@ -271,6 +274,19 @@ impl<K: Overlay> External for K {
             Ok(_) => Ok(Deletion::Deleted),
             Err(e) if is_gone(&e) => Ok(Deletion::AlreadyGone),
             Err(e) => Err(e),
+        }
+    }
+
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        if identity_field::<K>().is_none() {
+            return Ok(Self::observe(cx, "").await?.into_iter().collect());
+        }
+        match read(cx, &K::METHODS.read, vec![json!([]), K::query_options()]).await? {
+            Value::Array(items) => Ok(items),
+            other => Err(Error::Invalid(format!(
+                "{} returned {other} instead of a list",
+                K::METHODS.read.name
+            ))),
         }
     }
 
