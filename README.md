@@ -10,10 +10,11 @@ box by an operator that notices drift. Actions that are not state (a scrub, a re
 are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
 
 **Status: pre-alpha, nothing to install yet.** The project is built in milestones, in the open.
-The first one generates a typed Rust client for the whole API from the middleware's own API
-dump and catalogues the resource surface; `docs/coverage.md` lists every API service, which
-resource kind covers it, and how far along it is. That table is the honest status of the
-project at any moment.
+Milestone 1 is done: `truenas-api` carries types and one operation per method for the whole
+API, generated from the middleware's own dump, with secret-valued fields typed so they cannot be
+printed; [`docs/coverage.md`](docs/coverage.md) lists every API service, which resource kind
+covers it, and how far along it is. That table is the honest status of the project at any
+moment. Milestone 2, the transport and the `truenasctl` CLI, is next.
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
 crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource
