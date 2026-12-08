@@ -17,10 +17,19 @@ pub mod op {
     include!(concat!(env!("OUT_DIR"), "/op.rs"));
 }
 
+#[cfg(not(truenas_api_fixture))]
+pub mod client;
+#[cfg(not(truenas_api_fixture))]
+pub mod error;
 pub mod job;
 pub mod operation;
 pub mod protocol;
 pub mod secret;
+
+#[cfg(not(truenas_api_fixture))]
+pub use client::{Client, ClientBuilder, Credentials, Endpoint, SessionInfo};
+#[cfg(not(truenas_api_fixture))]
+pub use error::{ApiError, Error, Result};
 
 include!(concat!(env!("OUT_DIR"), "/version.rs"));
 
