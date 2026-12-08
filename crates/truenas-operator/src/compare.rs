@@ -1,0 +1,509 @@
+//! Desired against observed, on JSON, so one implementation serves every kind. Only the fields
+//! `desired` carries are compared: whatever else the box reports (ids, counters, derived
+//! values) is never drift.
+
+use serde_json::Value;
+
+use crate::kind::{Kind, Mode, Normalizer};
+
+/// How a kind's fields compare. Pointers are JSON pointers under `forProvider`; a pointer
+/// matches itself and everything beneath it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rules<'a> {
+    /// Never compared: fields the box does not report back.
+    pub ignore: &'a [&'a str],
+    /// Write-only fields; compared only through their effect, never by value.
+    pub secrets: &'a [&'a str],
+    /// Lists the box stores as sets.
+    pub unordered: &'a [&'a str],
+    /// Modes other than [`Mode::Plain`].
+    pub compare: &'a [(&'a str, Mode)],
+}
+
+impl Rules<'static> {
+    pub const fn for_kind<K: Kind>() -> Self {
+        Self {
+            ignore: K::IGNORE,
+            secrets: K::SECRET_BODY,
+            unordered: K::UNORDERED,
+            compare: K::COMPARE,
+        }
+    }
+}
+
+impl Rules<'_> {
+    fn covers(rule: &str, pointer: &str) -> bool {
+        pointer == rule
+            || pointer
+                .strip_prefix(rule)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    fn ignored(&self, pointer: &str) -> bool {
+        self.ignore
+            .iter()
+            .chain(self.secrets)
+            .any(|r| Self::covers(r, pointer))
+    }
+
+    fn unordered(&self, pointer: &str) -> bool {
+        self.unordered.contains(&pointer)
+    }
+
+    /// The mode of the exact pointer, else of its nearest ancestor with one, else plain.
+    fn mode(&self, pointer: &str) -> Mode {
+        self.compare
+            .iter()
+            .filter(|(r, _)| Self::covers(r, pointer))
+            .max_by_key(|(r, _)| r.len())
+            .map_or(Mode::Plain, |(_, m)| *m)
+    }
+}
+
+/// Pointers of the fields in `desired` the box does not match, in `desired`'s order.
+pub fn diff(desired: &Value, observed: &Value, rules: &Rules) -> Vec<String> {
+    let mut out = Vec::new();
+    diff_into(desired, observed, String::new(), rules, &mut out);
+    out
+}
+
+fn diff_into(
+    desired: &Value,
+    observed: &Value,
+    pointer: String,
+    rules: &Rules,
+    out: &mut Vec<String>,
+) {
+    if rules.ignored(&pointer) {
+        return;
+    }
+    let matches = match rules.mode(&pointer) {
+        // A hand-written comparator decides elsewhere.
+        Mode::Custom => true,
+        Mode::ZfsProperty => zfs_property_matches(desired, observed),
+        Mode::IdOf => equal_lists_or_leaves(desired, &id_of(observed), rules.unordered(&pointer)),
+        Mode::Normalized(n) => equal_lists_or_leaves(
+            &normalize(desired, n),
+            &normalize(observed, n),
+            rules.unordered(&pointer),
+        ),
+        Mode::Plain => match (desired, observed) {
+            (Value::Object(want), Value::Object(have)) => {
+                for (key, d) in want {
+                    let child = child_pointer(&pointer, key);
+                    diff_into(d, have.get(key).unwrap_or(&Value::Null), child, rules, out);
+                }
+                return;
+            }
+            // Null means "unset", which is what an absent observed field is.
+            (Value::Null, Value::Null) => true,
+            _ => equal_lists_or_leaves(desired, observed, rules.unordered(&pointer)),
+        },
+    };
+    if !matches {
+        out.push(pointer);
+    }
+}
+
+/// The desired value against an entry's `{parsed, value, rawvalue, source}`. `INHERIT` is
+/// satisfied by an inherited or default property; otherwise the parsed value must match
+/// (case-insensitively for strings: the box reports `lz4` for `LZ4`).
+fn zfs_property_matches(desired: &Value, observed: &Value) -> bool {
+    let Some(prop) = observed
+        .as_object()
+        .filter(|o| o.contains_key("parsed") || o.contains_key("source"))
+    else {
+        return equal_leaves(desired, observed);
+    };
+    let source = prop.get("source").and_then(Value::as_str).unwrap_or("");
+    if desired
+        .as_str()
+        .is_some_and(|d| d.eq_ignore_ascii_case("INHERIT"))
+    {
+        return matches!(source, "INHERITED" | "DEFAULT" | "NONE");
+    }
+    let parsed = prop.get("parsed").unwrap_or(&Value::Null);
+    let same = equal_leaves(desired, parsed)
+        || prop.get("value").is_some_and(|v| equal_leaves(desired, v))
+        || prop
+            .get("rawvalue")
+            .is_some_and(|v| equal_leaves(desired, v));
+    same || match (desired.as_str(), parsed.as_str()) {
+        (Some(d), Some(p)) => d.eq_ignore_ascii_case(p),
+        (Some(d), None) => parsed
+            .as_bool()
+            .is_some_and(|b| d.eq_ignore_ascii_case(if b { "ON" } else { "OFF" })),
+        _ => false,
+    }
+}
+
+/// An object (or list of objects) reduced to its `id`.
+fn id_of(observed: &Value) -> Value {
+    match observed {
+        Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
+        Value::Array(items) => Value::Array(items.iter().map(id_of).collect()),
+        other => other.clone(),
+    }
+}
+
+fn normalize(value: &Value, normalizer: Normalizer) -> Value {
+    match value {
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| normalize(v, normalizer)).collect())
+        }
+        Value::String(s) => match normalizer {
+            Normalizer::Path => Value::String(normalize_path(s)),
+            Normalizer::Casefold => Value::String(s.to_lowercase()),
+            Normalizer::Size => parse_size(s).map_or_else(|| value.clone(), Value::from),
+        },
+        other => other.clone(),
+    }
+}
+
+fn normalize_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    while out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
+/// `1G`, `512M`, `1.5T`, `2 GiB`, `1024k`, `100` to bytes, with binary units.
+pub fn parse_size(s: &str) -> Option<u64> {
+    let text = s.trim();
+    let digits_end = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(digits_end);
+    let number: f64 = number.parse().ok()?;
+    let shift = match unit
+        .trim()
+        .trim_end_matches(['i', 'I', 'b', 'B'])
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "" => 0,
+        "K" => 10,
+        "M" => 20,
+        "G" => 30,
+        "T" => 40,
+        "P" => 50,
+        _ => return None,
+    };
+    let bytes = number * (1u64 << shift) as f64;
+    (bytes.is_finite() && bytes >= 0.0 && bytes.fract() == 0.0).then_some(bytes as u64)
+}
+
+fn equal_lists_or_leaves(desired: &Value, observed: &Value, unordered: bool) -> bool {
+    match (desired, observed) {
+        (Value::Array(want), Value::Array(have)) => {
+            if want.len() != have.len() {
+                return false;
+            }
+            if unordered {
+                let mut w: Vec<String> = want.iter().map(Value::to_string).collect();
+                let mut h: Vec<String> = have.iter().map(Value::to_string).collect();
+                w.sort();
+                h.sort();
+                w == h
+            } else {
+                want.iter()
+                    .zip(have)
+                    .all(|(d, o)| equal_lists_or_leaves(d, o, false))
+            }
+        }
+        (Value::Object(want), Value::Object(have)) => want.iter().all(|(k, d)| {
+            have.get(k)
+                .is_some_and(|o| equal_lists_or_leaves(d, o, false))
+        }),
+        _ => equal_leaves(desired, observed),
+    }
+}
+
+/// Leaf equality where `1` and `1.0` are the same number.
+fn equal_leaves(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// JSON pointer of `key` under `pointer`.
+pub(crate) fn child_pointer(pointer: &str, key: &str) -> String {
+    format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"))
+}
+
+/// The first segment of a pointer, unescaped.
+fn top_level_key(pointer: &str) -> Option<String> {
+    let first = pointer.strip_prefix('/')?.split('/').next()?;
+    Some(first.replace("~1", "/").replace("~0", "~"))
+}
+
+/// The partial update body: every top-level field of `desired` a drift pointer falls under.
+pub fn update_body(desired: &Value, drift: &[String]) -> Value {
+    let mut body = serde_json::Map::new();
+    if let Some(fields) = desired.as_object() {
+        for pointer in drift {
+            if let Some(key) = top_level_key(pointer)
+                && let Some(v) = fields.get(&key)
+            {
+                body.entry(key).or_insert_with(|| v.clone());
+            }
+        }
+    }
+    Value::Object(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn zfs(field: &'static str) -> Rules<'static> {
+        mode(field, Mode::ZfsProperty)
+    }
+
+    fn mode(field: &'static str, m: Mode) -> Rules<'static> {
+        let pointer: &'static str = Box::leak(format!("/{field}").into_boxed_str());
+        let compare: &'static [(&'static str, Mode)] =
+            Box::leak(vec![(pointer, m)].into_boxed_slice());
+        Rules {
+            compare,
+            ..Rules::default()
+        }
+    }
+
+    fn unordered(field: &'static str) -> Rules<'static> {
+        let pointer: &'static str = Box::leak(format!("/{field}").into_boxed_str());
+        let unordered: &'static [&'static str] = Box::leak(vec![pointer].into_boxed_slice());
+        Rules {
+            unordered,
+            ..Rules::default()
+        }
+    }
+
+    #[test]
+    fn zfs_property_compares_the_parsed_value() {
+        let observed =
+            json!({"compression": {"parsed": "lz4", "value": "LZ4", "source": "INHERITED"}});
+        assert!(
+            diff(
+                &json!({"compression": "lz4"}),
+                &observed,
+                &zfs("compression")
+            )
+            .is_empty()
+        );
+        assert!(
+            diff(
+                &json!({"compression": "LZ4"}),
+                &observed,
+                &zfs("compression")
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &json!({"compression": "zstd"}),
+                &observed,
+                &zfs("compression")
+            ),
+            ["/compression"]
+        );
+    }
+
+    #[test]
+    fn inherit_matches_inherited_or_default() {
+        let local = json!({"compression": {"parsed": "lz4", "source": "LOCAL"}});
+        assert_eq!(
+            diff(
+                &json!({"compression": "INHERIT"}),
+                &local,
+                &zfs("compression")
+            ),
+            ["/compression"]
+        );
+        let def = json!({"compression": {"parsed": "lz4", "source": "DEFAULT"}});
+        assert!(
+            diff(
+                &json!({"compression": "INHERIT"}),
+                &def,
+                &zfs("compression")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn zfs_booleans_and_sizes_match_their_spellings() {
+        let atime = json!({"atime": {"parsed": true, "value": "ON", "source": "LOCAL"}});
+        assert!(diff(&json!({"atime": "ON"}), &atime, &zfs("atime")).is_empty());
+        assert_eq!(
+            diff(&json!({"atime": "OFF"}), &atime, &zfs("atime")),
+            ["/atime"]
+        );
+        let quota = json!({"quota": {"parsed": 1073741824, "rawvalue": "1073741824", "value": "1G", "source": "LOCAL"}});
+        assert!(diff(&json!({"quota": 1073741824}), &quota, &zfs("quota")).is_empty());
+    }
+
+    #[test]
+    fn absent_fields_are_never_drift() {
+        assert!(
+            diff(
+                &json!({}),
+                &json!({"atime": {"parsed": true}}),
+                &Rules::default()
+            )
+            .is_empty()
+        );
+        assert!(diff(&json!({"comments": null}), &json!({}), &Rules::default()).is_empty());
+        assert_eq!(
+            diff(&json!({"comments": "x"}), &json!({}), &Rules::default()),
+            ["/comments"]
+        );
+    }
+
+    #[test]
+    fn id_of_compares_the_nested_id() {
+        assert!(
+            diff(
+                &json!({"group": 41}),
+                &json!({"group": {"id": 41, "bsdgrp_group": "media"}}),
+                &mode("group", Mode::IdOf)
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &json!({"group": 7}),
+                &json!({"group": {"id": 41}}),
+                &mode("group", Mode::IdOf)
+            ),
+            ["/group"]
+        );
+    }
+
+    #[test]
+    fn unordered_lists_compare_as_sets() {
+        assert!(
+            diff(
+                &json!({"groups": [2, 1]}),
+                &json!({"groups": [1, 2]}),
+                &unordered("groups")
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &json!({"groups": [2, 1]}),
+                &json!({"groups": [1, 2]}),
+                &Rules::default()
+            ),
+            ["/groups"]
+        );
+        assert_eq!(
+            diff(
+                &json!({"groups": [1]}),
+                &json!({"groups": [1, 2]}),
+                &unordered("groups")
+            ),
+            ["/groups"]
+        );
+    }
+
+    #[test]
+    fn sizes_normalise_to_bytes() {
+        assert!(
+            diff(
+                &json!({"quota": "1G"}),
+                &json!({"quota": 1073741824}),
+                &mode("quota", Mode::Normalized(Normalizer::Size))
+            )
+            .is_empty()
+        );
+        assert_eq!(parse_size("512M"), Some(512 << 20));
+        assert_eq!(parse_size("1.5T"), Some(3 << 39));
+        assert_eq!(parse_size("2 GiB"), Some(2 << 30));
+        assert_eq!(parse_size("100"), Some(100));
+        assert_eq!(parse_size("lots"), None);
+    }
+
+    #[test]
+    fn paths_and_case_normalise() {
+        assert!(
+            diff(
+                &json!({"path": "/mnt/tank//media/"}),
+                &json!({"path": "/mnt/tank/media"}),
+                &mode("path", Mode::Normalized(Normalizer::Path))
+            )
+            .is_empty()
+        );
+        assert!(
+            diff(
+                &json!({"name": "Media"}),
+                &json!({"name": "media"}),
+                &mode("name", Mode::Normalized(Normalizer::Casefold))
+            )
+            .is_empty()
+        );
+        assert_eq!(normalize_path("/"), "/");
+    }
+
+    #[test]
+    fn ignored_and_secret_fields_are_skipped_with_their_children() {
+        let rules = Rules {
+            ignore: &["/encryption_options"],
+            secrets: &["/password"],
+            ..Rules::default()
+        };
+        let desired =
+            json!({"password": "x", "encryption_options": {"algorithm": "AES"}, "name": "a"});
+        assert_eq!(diff(&desired, &json!({"name": "b"}), &rules), ["/name"]);
+    }
+
+    #[test]
+    fn nested_objects_report_the_leaf() {
+        let desired = json!({"a": 1, "b": {"c": 2, "d": [1, 2]}});
+        assert_eq!(
+            diff(
+                &desired,
+                &json!({"a": 1, "b": {"c": 3, "d": [1, 2]}}),
+                &Rules::default()
+            ),
+            ["/b/c"]
+        );
+        assert_eq!(
+            diff(&json!({"a": 1.0}), &json!({"a": 1}), &Rules::default()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn update_body_holds_only_the_drifted_top_level_fields() {
+        assert_eq!(
+            update_body(&json!({"a": 1, "b": {"c": 2, "d": 3}}), &["/b/c".into()]),
+            json!({"b": {"c": 2, "d": 3}})
+        );
+        assert_eq!(
+            update_body(&json!({"a": 1}), &["/a".into(), "/a".into(), "/zz".into()]),
+            json!({"a": 1})
+        );
+    }
+
+    #[test]
+    fn kind_rules_carry_the_generated_tables() {
+        let rules = Rules::for_kind::<crate::kinds::User>();
+        assert!(rules.secrets.contains(&"/password"));
+        assert_eq!(rules.mode("/group"), Mode::IdOf);
+        assert_eq!(rules.mode("/group/id"), Mode::IdOf);
+        assert_eq!(rules.mode("/username"), Mode::Plain);
+        assert!(rules.unordered("/groups"));
+    }
+}

@@ -5,16 +5,24 @@
 //! `UpToDate` conditions, an `external-name` annotation) without requiring Crossplane.
 //!
 //! - [`crd`]: the shared custom-resource types and the `ProviderConfig` CRD.
+//! - [`compare`], [`refs`], [`secrets`]: desired against observed, `…Ref` and `…SecretRef`
+//!   resolution, all over JSON so one implementation serves every kind.
 //! - [`kind`]: what the build knows about a kind; [`kinds`]: the kinds themselves, generated
 //!   from `kinds.toml` and the API dump.
 //! - [`logging`]: the process-wide tracing subscriber; [`yaml`]: YAML a YAML 1.1 reader agrees
 //!   with.
 
+pub mod compare;
 pub mod crd;
+pub mod error;
 pub mod kind;
 pub mod kinds;
 pub mod logging;
+pub mod refs;
+pub mod secrets;
 pub mod yaml;
+
+pub use error::Error;
 
 /// The operator's domain: API group of [`ProviderConfig`](crd::ProviderConfig) and the prefix of
 /// every annotation, label and finalizer. The managed kinds live in groups under it.

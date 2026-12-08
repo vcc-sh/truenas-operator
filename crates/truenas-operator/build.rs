@@ -81,6 +81,14 @@ fn main() {
             "            Self::{r} => <{r} as Kind>::IDENTITY,\n"
         ));
     }
+    out.push_str("        }\n    }\n\n");
+    out.push_str(
+        "    /// The external name of the referenced resource, if it exists and has one.\n",
+    );
+    out.push_str("    pub async fn external_name_of(self, client: ::kube::Client, namespace: &str, name: &str) -> Result<Option<String>, ::kube::Error> {\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!("            Self::{r} => crate::refs::external_name_of::<{r}>(client, namespace, name).await,\n"));
+    }
     out.push_str("        }\n    }\n}\n\n");
 
     for (k, b) in &bodies {
