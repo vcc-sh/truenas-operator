@@ -44,7 +44,7 @@ use crate::{
     external::{Deletion, External, ExternalContext, JobBracket},
     hooks,
     kind::{Identity, Kind},
-    kinds::{Dataset, Group, RefKind, SnapshotTask, User, VirtualMachine},
+    kinds::RefKind,
     metrics::{ExternalAction, Metrics, ReconcileOutcome},
     provider::Providers,
     refs::{KubeResolver, references, resolve_refs},
@@ -993,7 +993,7 @@ fn dependents<K: Kind>(
 
 /// Re-reconcile the `K`s that reference an `R` whenever that `R` changes (it may just have
 /// gained its external name).
-fn watch_referenced<K: External, R: Managed>(
+pub(crate) fn watch_referenced<K: External, R: Managed>(
     controller: Controller<K>,
     kube: &kube::Client,
     kind: RefKind,
@@ -1025,17 +1025,7 @@ pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: Cancellati
         store: controller.store(),
     });
     for kind in referenced {
-        controller = match kind {
-            RefKind::Dataset => watch_referenced::<K, Dataset>(controller, &ctx.kube, kind),
-            RefKind::Group => watch_referenced::<K, Group>(controller, &ctx.kube, kind),
-            RefKind::SnapshotTask => {
-                watch_referenced::<K, SnapshotTask>(controller, &ctx.kube, kind)
-            }
-            RefKind::User => watch_referenced::<K, User>(controller, &ctx.kube, kind),
-            RefKind::VirtualMachine => {
-                watch_referenced::<K, VirtualMachine>(controller, &ctx.kube, kind)
-            }
-        };
+        controller = kind.watch(controller, &ctx.kube);
     }
     // A changed ProviderConfig (new box, rotated key) re-reconciles what uses it.
     let store = controller.store();
@@ -1082,7 +1072,7 @@ mod tests {
     use super::*;
     use crate::{
         crd::{AppliedSecret, DeletionPolicy, ManagementPolicies, ManagementPolicy},
-        kinds::{SshSettings, StaticRoute, User},
+        kinds::{Dataset, SshSettings, StaticRoute, User},
     };
 
     fn all() -> ManagementPolicies {
@@ -1168,6 +1158,20 @@ mod tests {
             vec!["/encryption_options/passphrase".to_string()]
         );
         assert!(unsendable_secrets::<Dataset>(&desired, &v2, &v2).is_empty());
+    }
+
+    #[test]
+    fn boolean_delete_options_pass_verbatim() {
+        // `iscsi.extent.delete [id, remove]`: the option is one boolean, present is the gate.
+        let policies = all();
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &policies, true, Some(&json!(false))),
+            Cleanup::Delete(Some(json!(false)))
+        );
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &policies, true, None),
+            Cleanup::Refuse
+        );
     }
 
     #[test]

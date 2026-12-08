@@ -279,3 +279,89 @@ fn after_update_hooks_come_from_the_overlay() {
     assert_eq!(SystemGeneralSettings::AFTER_UPDATE, [Hook::UiRestart]);
     assert!(Dataset::AFTER_UPDATE.is_empty());
 }
+
+#[test]
+fn milestone_4_storage_and_sharing_kinds_generate() {
+    use truenas_operator::kinds::{
+        CloudBackup, CloudCredential, CloudSyncTask, Disk, FcHost, FcPort, IscsiAuth, IscsiExtent,
+        IscsiGlobalSettings, IscsiInitiator, IscsiPortal, IscsiTarget, IscsiTargetExtent,
+        KeychainCredential, NvmetGlobalSettings, NvmetHost, NvmetHostSubsystem, NvmetNamespace,
+        NvmetPort, NvmetPortSubsystem, NvmetSubsystem, ReplicationSettings, RsyncTask, ScrubTask,
+        Snapshot,
+    };
+    let names: Vec<String> = crds().into_iter().filter_map(|c| c.metadata.name).collect();
+    for expected in [
+        "snapshots.storage.truenas.vcc.sh",
+        "scrubtasks.storage.truenas.vcc.sh",
+        "rsynctasks.storage.truenas.vcc.sh",
+        "cloudcredentials.storage.truenas.vcc.sh",
+        "cloudsynctasks.storage.truenas.vcc.sh",
+        "cloudbackups.storage.truenas.vcc.sh",
+        "keychaincredentials.storage.truenas.vcc.sh",
+        "replicationsettings.storage.truenas.vcc.sh",
+        "disks.storage.truenas.vcc.sh",
+        "iscsiportals.sharing.truenas.vcc.sh",
+        "iscsiinitiators.sharing.truenas.vcc.sh",
+        "iscsiauths.sharing.truenas.vcc.sh",
+        "iscsitargets.sharing.truenas.vcc.sh",
+        "iscsiextents.sharing.truenas.vcc.sh",
+        "iscsitargetextents.sharing.truenas.vcc.sh",
+        "iscsiglobalsettings.sharing.truenas.vcc.sh",
+        "nvmetsubsystems.sharing.truenas.vcc.sh",
+        "nvmetports.sharing.truenas.vcc.sh",
+        "nvmethosts.sharing.truenas.vcc.sh",
+        "nvmetnamespaces.sharing.truenas.vcc.sh",
+        "nvmethostsubsystems.sharing.truenas.vcc.sh",
+        "nvmetportsubsystems.sharing.truenas.vcc.sh",
+        "nvmetglobalsettings.sharing.truenas.vcc.sh",
+        "fcports.sharing.truenas.vcc.sh",
+        "fchosts.sharing.truenas.vcc.sh",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "{expected} missing from {names:?}"
+        );
+    }
+    const { assert!(IscsiExtent::DATA_BEARING) };
+    const { assert!(Snapshot::DATA_BEARING) };
+    const { assert!(NvmetNamespace::DATA_BEARING) };
+    assert_eq!(
+        IscsiTargetExtent::REFS
+            .iter()
+            .map(|r| r.sibling)
+            .collect::<Vec<_>>(),
+        ["extentRef", "targetRef"]
+    );
+    assert_eq!(NvmetHost::SECRET_BODY, ["/dhchap_ctrl_key", "/dhchap_key"]);
+    assert_eq!(KeychainCredential::SECRET_BODY, ["/attributes/private_key"]);
+    assert!(Disk::METHODS.create.is_none() && Disk::METHODS.delete.is_none());
+    assert!(ReplicationSettings::METHODS.create.is_none());
+    // Boolean delete options are a `deleteOptions: true|false` schema, still gated when data-bearing.
+    assert_eq!(
+        spec_schema::<IscsiExtent>()["properties"]["deleteOptions"]["type"],
+        "boolean"
+    );
+    assert!(
+        spec_schema::<IscsiGlobalSettings>()["properties"]
+            .get("deleteOptions")
+            .is_none()
+    );
+    let _ = (
+        CloudBackup::SERVICE,
+        CloudCredential::SERVICE,
+        CloudSyncTask::SERVICE,
+        FcHost::SERVICE,
+        FcPort::SERVICE,
+        IscsiAuth::SERVICE,
+        IscsiInitiator::SERVICE,
+        IscsiPortal::SERVICE,
+        IscsiTarget::SERVICE,
+        NvmetGlobalSettings::SERVICE,
+        NvmetHostSubsystem::SERVICE,
+        NvmetPort::SERVICE,
+        NvmetPortSubsystem::SERVICE,
+        NvmetSubsystem::SERVICE,
+        RsyncTask::SERVICE,
+        ScrubTask::SERVICE,
+    );
+}

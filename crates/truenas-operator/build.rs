@@ -89,6 +89,12 @@ fn main() {
     for r in &ref_kinds {
         out.push_str(&format!("            Self::{r} => crate::refs::external_name_of::<{r}>(client, namespace, name).await,\n"));
     }
+    out.push_str("        }\n    }\n\n");
+    out.push_str("    /// Re-reconcile the `K`s that reference this kind whenever one of its objects changes.\n");
+    out.push_str("    pub fn watch<K: crate::external::External>(self, controller: ::kube::runtime::Controller<K>, kube: &::kube::Client) -> ::kube::runtime::Controller<K> {\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!("            Self::{r} => crate::reconcile::watch_referenced::<K, {r}>(controller, kube, self),\n"));
+    }
     out.push_str("        }\n    }\n}\n\n");
 
     for (k, b) in &bodies {

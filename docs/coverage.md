@@ -8,48 +8,48 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|
 | Services in the dump | 117 |
 | Kinds | 82 |
-| planned | 66 |
-| implemented | 2 |
+| planned | 41 |
+| implemented | 27 |
 | verified | 14 |
 
 ## `storage.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `cloud_backup` | collection | `CloudBackup` | call |  | planned |
-| `cloudsync` | collection | `CloudSyncTask` | call |  | planned |
-| `cloudsync.credentials` | collection | `CloudCredential` | call |  | planned |
-| `disk` | collection | `Disk` | call |  | planned |
-| `keychaincredential` | collection | `KeychainCredential` | call |  | planned |
+| `cloud_backup` | collection | `CloudBackup` | call |  | implemented |
+| `cloudsync` | collection | `CloudSyncTask` | call |  | implemented |
+| `cloudsync.credentials` | collection | `CloudCredential` | call |  | implemented |
+| `disk` | collection | `Disk` | call |  | implemented |
+| `keychaincredential` | collection | `KeychainCredential` | call |  | implemented |
 | `pool.dataset` | collection | `Dataset` | call | data-bearing | verified |
-| `pool.scrub` | collection | `ScrubTask` | call |  | planned |
-| `pool.snapshot` | collection | `Snapshot` | call | data-bearing | planned |
+| `pool.scrub` | collection | `ScrubTask` | call |  | implemented |
+| `pool.snapshot` | collection | `Snapshot` | call | data-bearing | implemented |
 | `pool.snapshottask` | collection | `SnapshotTask` | call |  | verified |
 | `replication` | collection | `ReplicationTask` | call |  | verified |
-| `replication.config` | singleton | `ReplicationSettings` | call |  | planned |
-| `rsynctask` | collection | `RsyncTask` | call |  | planned |
+| `replication.config` | singleton | `ReplicationSettings` | call |  | implemented |
+| `rsynctask` | collection | `RsyncTask` | call |  | implemented |
 
 ## `sharing.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `fc.fc_host` | collection | `FcHost` | call |  | planned |
-| `fcport` | collection | `FcPort` | call |  | planned |
-| `iscsi.auth` | collection | `IscsiAuth` | call |  | planned |
-| `iscsi.extent` | collection | `IscsiExtent` | call | data-bearing | planned |
-| `iscsi.global` | singleton | `IscsiGlobalSettings` | call |  | planned |
-| `iscsi.initiator` | collection | `IscsiInitiator` | call |  | planned |
-| `iscsi.portal` | collection | `IscsiPortal` | call |  | planned |
-| `iscsi.target` | collection | `IscsiTarget` | call |  | planned |
-| `iscsi.targetextent` | collection | `IscsiTargetExtent` | call |  | planned |
+| `fc.fc_host` | collection | `FcHost` | call |  | implemented |
+| `fcport` | collection | `FcPort` | call |  | implemented |
+| `iscsi.auth` | collection | `IscsiAuth` | call |  | implemented |
+| `iscsi.extent` | collection | `IscsiExtent` | call | data-bearing | implemented |
+| `iscsi.global` | singleton | `IscsiGlobalSettings` | call |  | implemented |
+| `iscsi.initiator` | collection | `IscsiInitiator` | call |  | implemented |
+| `iscsi.portal` | collection | `IscsiPortal` | call |  | implemented |
+| `iscsi.target` | collection | `IscsiTarget` | call |  | implemented |
+| `iscsi.targetextent` | collection | `IscsiTargetExtent` | call |  | implemented |
 | `nfs` | singleton | `NfsSettings` | call |  | verified |
-| `nvmet.global` | singleton | `NvmetGlobalSettings` | call |  | planned |
-| `nvmet.host` | collection | `NvmetHost` | call |  | planned |
-| `nvmet.host_subsys` | collection | `NvmetHostSubsystem` | call |  | planned |
-| `nvmet.namespace` | collection | `NvmetNamespace` | call |  | planned |
-| `nvmet.port` | collection | `NvmetPort` | call |  | planned |
-| `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | planned |
-| `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | planned |
+| `nvmet.global` | singleton | `NvmetGlobalSettings` | call |  | implemented |
+| `nvmet.host` | collection | `NvmetHost` | call |  | implemented |
+| `nvmet.host_subsys` | collection | `NvmetHostSubsystem` | call |  | implemented |
+| `nvmet.namespace` | collection | `NvmetNamespace` | call | data-bearing | implemented |
+| `nvmet.port` | collection | `NvmetPort` | call |  | implemented |
+| `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | implemented |
+| `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | implemented |
 | `sharing.nfs` | collection | `NfsShare` | call |  | verified |
 | `sharing.smb` | collection | `SmbShare` | call |  | verified |
 | `smb` | singleton | `SmbSettings` | call |  | verified |

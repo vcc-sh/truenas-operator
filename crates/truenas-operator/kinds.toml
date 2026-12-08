@@ -43,7 +43,10 @@ update   = "pool.snapshot.update"
 delete   = "pool.snapshot.delete"
 entry    = "PoolSnapshotEntry"
 data_bearing = true
-status   = "planned"
+ignore   = ["exclude", "recursive", "vmware_sync"]
+refs     = { dataset = "Dataset" }
+delete_options = "PoolSnapshotDeleteOptions"
+status   = "implemented"
 
 [[kind]]
 kind     = "SnapshotTask"
@@ -72,7 +75,8 @@ create   = "pool.scrub.create"
 update   = "pool.scrub.update"
 delete   = "pool.scrub.delete"
 entry    = "PoolScrubEntry"
-status   = "planned"
+match_by = ["pool"]
+status   = "implemented"
 
 [[kind]]
 kind     = "ReplicationTask"
@@ -101,7 +105,7 @@ identity = { kind = "singleton" }
 config   = "replication.config.config"
 update   = "replication.config.update"
 entry    = "ReplicationConfigEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "RsyncTask"
@@ -114,7 +118,9 @@ create   = "rsynctask.create"
 update   = "rsynctask.update"
 delete   = "rsynctask.delete"
 entry    = "RsyncTaskEntry"
-status   = "planned"
+ignore   = ["ssh_keyscan", "validate_rpath"]
+unordered = ["extra"]
+status   = "implemented"
 
 [[kind]]
 kind     = "CloudSyncTask"
@@ -127,7 +133,11 @@ create   = "cloudsync.create"
 update   = "cloudsync.update"
 delete   = "cloudsync.delete"
 entry    = "CloudSyncEntry"
-status   = "planned"
+secrets  = ["encryption_password", "encryption_salt"]
+refs     = { credentials = "CloudCredential" }
+unordered = ["include", "exclude"]
+match_by = ["description"]
+status   = "implemented"
 
 [[kind]]
 kind     = "CloudCredential"
@@ -140,7 +150,8 @@ create   = "cloudsync.credentials.create"
 update   = "cloudsync.credentials.update"
 delete   = "cloudsync.credentials.delete"
 entry    = "CredentialsEntry"
-status   = "planned"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "CloudBackup"
@@ -153,7 +164,11 @@ create   = "cloud_backup.create"
 update   = "cloud_backup.update"
 delete   = "cloud_backup.delete"
 entry    = "CloudBackupEntry"
-status   = "planned"
+secrets  = ["password"]
+refs     = { credentials = "CloudCredential" }
+ignore   = ["absolute_paths"]
+match_by = ["description"]
+status   = "implemented"
 
 [[kind]]
 kind     = "KeychainCredential"
@@ -166,7 +181,10 @@ create   = "keychaincredential.create"
 update   = "keychaincredential.update"
 delete   = "keychaincredential.delete"
 entry    = "KeychainCredentialEntry"
-status   = "planned"
+secrets  = ["attributes.private_key"]
+delete_options = "KeychainCredentialDeleteOptions"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "Disk"
@@ -177,7 +195,9 @@ service  = "disk"
 identity = { field = "identifier", kind = "name" }
 update   = "disk.update"
 entry    = "DiskEntry"
-status   = "planned"
+secrets  = ["passwd"]
+match_by = ["name"]
+status   = "implemented"
 
 # --- sharing -----------------------------------------------------------------------
 
@@ -223,7 +243,9 @@ create   = "iscsi.target.create"
 update   = "iscsi.target.update"
 delete   = "iscsi.target.delete"
 entry    = "iSCSITargetEntry"
-status   = "planned"
+unordered = ["groups", "auth_networks"]
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiExtent"
@@ -237,7 +259,8 @@ update   = "iscsi.extent.update"
 delete   = "iscsi.extent.delete"
 entry    = "iSCSITargetExtentEntry"
 data_bearing = true
-status   = "planned"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiTargetExtent"
@@ -250,7 +273,9 @@ create   = "iscsi.targetextent.create"
 update   = "iscsi.targetextent.update"
 delete   = "iscsi.targetextent.delete"
 entry    = "iSCSITargetToExtentEntry"
-status   = "planned"
+refs     = { target = "IscsiTarget", extent = "IscsiExtent" }
+match_by = ["target", "extent"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiPortal"
@@ -263,7 +288,9 @@ create   = "iscsi.portal.create"
 update   = "iscsi.portal.update"
 delete   = "iscsi.portal.delete"
 entry    = "ISCSIPortalEntry"
-status   = "planned"
+unordered = ["listen"]
+match_by = ["comment"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiInitiator"
@@ -276,7 +303,9 @@ create   = "iscsi.initiator.create"
 update   = "iscsi.initiator.update"
 delete   = "iscsi.initiator.delete"
 entry    = "iSCSITargetAuthorizedInitiatorEntry"
-status   = "planned"
+unordered = ["initiators"]
+match_by = ["comment"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiAuth"
@@ -289,7 +318,9 @@ create   = "iscsi.auth.create"
 update   = "iscsi.auth.update"
 delete   = "iscsi.auth.delete"
 entry    = "iSCSITargetAuthCredentialEntry"
-status   = "planned"
+secrets  = ["secret", "peersecret"]
+match_by = ["tag"]
+status   = "implemented"
 
 [[kind]]
 kind     = "IscsiGlobalSettings"
@@ -301,7 +332,8 @@ identity = { kind = "singleton" }
 config   = "iscsi.global.config"
 update   = "iscsi.global.update"
 entry    = "ISCSIGlobalEntry"
-status   = "planned"
+unordered = ["isns_servers"]
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetSubsystem"
@@ -314,7 +346,9 @@ create   = "nvmet.subsys.create"
 update   = "nvmet.subsys.update"
 delete   = "nvmet.subsys.delete"
 entry    = "NVMetSubsysEntry"
-status   = "planned"
+delete_options = "NVMetSubsysDeleteOptions"
+match_by = ["name"]
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetPort"
@@ -327,7 +361,9 @@ create   = "nvmet.port.create"
 update   = "nvmet.port.update"
 delete   = "nvmet.port.delete"
 entry    = "NVMetPortEntry"
-status   = "planned"
+delete_options = "NVMetPortDeleteOptions"
+match_by = ["addr_trtype", "addr_traddr", "addr_trsvcid"]
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetHost"
@@ -340,7 +376,10 @@ create   = "nvmet.host.create"
 update   = "nvmet.host.update"
 delete   = "nvmet.host.delete"
 entry    = "NVMetHostEntry"
-status   = "planned"
+secrets  = ["dhchap_key", "dhchap_ctrl_key"]
+delete_options = "NVMetHostDeleteOptions"
+match_by = ["hostnqn"]
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetNamespace"
@@ -353,7 +392,11 @@ create   = "nvmet.namespace.create"
 update   = "nvmet.namespace.update"
 delete   = "nvmet.namespace.delete"
 entry    = "NVMetNamespaceEntry"
-status   = "planned"
+data_bearing = true
+ignore   = ["subsys_id"]
+refs     = { subsys_id = "NvmetSubsystem" }
+delete_options = "NVMetNamespaceDeleteOptions"
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetHostSubsystem"
@@ -366,7 +409,9 @@ create   = "nvmet.host_subsys.create"
 update   = "nvmet.host_subsys.update"
 delete   = "nvmet.host_subsys.delete"
 entry    = "NVMetHostSubsysEntry"
-status   = "planned"
+ignore   = ["host_id", "subsys_id"]
+refs     = { host_id = "NvmetHost", subsys_id = "NvmetSubsystem" }
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetPortSubsystem"
@@ -379,7 +424,9 @@ create   = "nvmet.port_subsys.create"
 update   = "nvmet.port_subsys.update"
 delete   = "nvmet.port_subsys.delete"
 entry    = "NVMetPortSubsysEntry"
-status   = "planned"
+ignore   = ["port_id", "subsys_id"]
+refs     = { port_id = "NvmetPort", subsys_id = "NvmetSubsystem" }
+status   = "implemented"
 
 [[kind]]
 kind     = "NvmetGlobalSettings"
@@ -391,7 +438,7 @@ identity = { kind = "singleton" }
 config   = "nvmet.global.config"
 update   = "nvmet.global.update"
 entry    = "NVMetGlobalEntry"
-status   = "planned"
+status   = "implemented"
 
 [[kind]]
 kind     = "FcPort"
@@ -404,7 +451,9 @@ create   = "fcport.create"
 update   = "fcport.update"
 delete   = "fcport.delete"
 entry    = "FCPortEntry"
-status   = "planned"
+ignore   = ["target_id"]
+refs     = { target_id = "IscsiTarget" }
+status   = "implemented"
 
 [[kind]]
 kind     = "FcHost"
@@ -417,7 +466,8 @@ create   = "fc.fc_host.create"
 update   = "fc.fc_host.update"
 delete   = "fc.fc_host.delete"
 entry    = "FCHostEntry"
-status   = "planned"
+match_by = ["alias"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SmbSettings"
