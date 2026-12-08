@@ -38,6 +38,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace
+      - name: Secret-valued fields are all decided
+        run: python3 -I scripts/lint-secrets.py crates/truenas-api/specs/v25.10.5.json crates/truenas-api/secrets.toml
+      - run: python3 -I scripts/tests/lint_secrets_test.py
       - name: Test the API generator against its fixture
         run: cargo test -p truenas-api
         env:
