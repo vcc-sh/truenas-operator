@@ -65,4 +65,5 @@ one version.
   publish workflow (image on every push to master, signed chart and binaries on a release tag).
 - `docs/operator.md`, `docs/roles.md` (generated: the API key roles each kind needs) and
   `docs/metrics.md`; the live suite (`tests/live.rs`) and the cluster e2e (`tests/e2e.rs`), both
-  gated on the environment.
+  gated on the environment. All fourteen kinds passed the live suite on a TrueNAS 25.10 VM and
+  are `verified` in the coverage table.

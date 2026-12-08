@@ -23,8 +23,8 @@ replication tasks, SMB and NFS shares and settings, users, groups, cron tasks, S
 services, virtual machines and their devices) with Crossplane's management and deletion
 policies, references between resources, write-only secrets and a Helm chart
 ([`docs/operator.md`](docs/operator.md), [`docs/roles.md`](docs/roles.md),
-[`docs/metrics.md`](docs/metrics.md)). Milestone 4, the rest of the surface, is next; the first
-release follows milestone 6.
+[`docs/metrics.md`](docs/metrics.md)); all fourteen are verified against a TrueNAS 25.10 VM.
+Milestone 4, the rest of the surface, is next; the first release follows milestone 6.
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
 crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource

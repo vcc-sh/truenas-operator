@@ -185,7 +185,15 @@ async fn dataset() {
         &live.cx,
         json!({"name": name, "type": "FILESYSTEM", "comments": "tnop"}),
         json!({"comments": "tnop updated"}),
-        |v| v["comments"]["value"] == "tnop updated" || v["comments"]["parsed"] == "tnop updated",
+        |v| {
+            // The box reports `comments` under `user_properties` (see compare::user_property).
+            let p = if v["comments"].is_null() {
+                &v["user_properties"]["comments"]
+            } else {
+                &v["comments"]
+            };
+            p["value"] == "tnop updated" || p["parsed"] == "tnop updated"
+        },
         Some(json!({"recursive": true})),
     )
     .await;

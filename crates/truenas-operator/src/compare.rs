@@ -91,7 +91,12 @@ fn diff_into(
             (Value::Object(want), Value::Object(have)) => {
                 for (key, d) in want {
                     let child = child_pointer(&pointer, key);
-                    diff_into(d, have.get(key).unwrap_or(&Value::Null), child, rules, out);
+                    let observed = have
+                        .get(key)
+                        .filter(|v| !v.is_null())
+                        .or_else(|| user_property(have, key))
+                        .unwrap_or(&Value::Null);
+                    diff_into(d, observed, child, rules, out);
                 }
                 return;
             }
@@ -103,6 +108,14 @@ fn diff_into(
     if !matches {
         out.push(pointer);
     }
+}
+
+/// A ZFS property the entry reports only under `user_properties` (a dataset's `comments` is the
+/// `org.freenas:description` user property: the top-level field stays null).
+fn user_property<'a>(have: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a Value> {
+    have.get("user_properties")?
+        .get(key)
+        .filter(|v| v.get("parsed").is_some() || v.get("source").is_some())
 }
 
 /// The desired value against an entry's `{parsed, value, rawvalue, source}`. `INHERIT` is
@@ -287,6 +300,29 @@ mod tests {
             unordered,
             ..Rules::default()
         }
+    }
+
+    #[test]
+    fn zfs_property_reported_under_user_properties_counts() {
+        // A dataset's `comments` comes back null at the top level; the value is the
+        // `org.freenas:description` user property the box lists under `user_properties`.
+        let observed = json!({
+            "comments": null,
+            "user_properties": {"comments": {"parsed": "tnop", "value": "tnop", "source": "LOCAL"}}
+        });
+        assert!(diff(&json!({"comments": "tnop"}), &observed, &zfs("comments")).is_empty());
+        assert_eq!(
+            diff(&json!({"comments": "other"}), &observed, &zfs("comments")),
+            ["/comments"]
+        );
+        assert!(
+            diff(
+                &json!({"comments": null}),
+                &json!({"comments": null}),
+                &zfs("comments")
+            )
+            .is_empty()
+        );
     }
 
     #[test]

@@ -9,8 +9,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | Services in the dump | 117 |
 | Kinds | 82 |
 | planned | 68 |
-| implemented | 5 |
-| verified | 9 |
+| implemented | 0 |
+| verified | 14 |
 
 ## `storage.truenas.vcc.sh`
 
@@ -21,11 +21,11 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `cloudsync.credentials` | collection | `CloudCredential` | call |  | planned |
 | `disk` | collection | `Disk` | call |  | planned |
 | `keychaincredential` | collection | `KeychainCredential` | call |  | planned |
-| `pool.dataset` | collection | `Dataset` | call | data-bearing | implemented |
+| `pool.dataset` | collection | `Dataset` | call | data-bearing | verified |
 | `pool.scrub` | collection | `ScrubTask` | call |  | planned |
 | `pool.snapshot` | collection | `Snapshot` | call | data-bearing | planned |
-| `pool.snapshottask` | collection | `SnapshotTask` | call |  | implemented |
-| `replication` | collection | `ReplicationTask` | call |  | implemented |
+| `pool.snapshottask` | collection | `SnapshotTask` | call |  | verified |
+| `replication` | collection | `ReplicationTask` | call |  | verified |
 | `replication.config` | singleton | `ReplicationSettings` | call |  | planned |
 | `rsynctask` | collection | `RsyncTask` | call |  | planned |
 
@@ -50,8 +50,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `nvmet.port` | collection | `NvmetPort` | call |  | planned |
 | `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | planned |
 | `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | planned |
-| `sharing.nfs` | collection | `NfsShare` | call |  | implemented |
-| `sharing.smb` | collection | `SmbShare` | call |  | implemented |
+| `sharing.nfs` | collection | `NfsShare` | call |  | verified |
+| `sharing.smb` | collection | `SmbShare` | call |  | verified |
 | `smb` | singleton | `SmbSettings` | call |  | verified |
 
 ## `accounts.truenas.vcc.sh`

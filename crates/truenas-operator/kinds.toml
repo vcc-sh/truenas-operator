@@ -28,7 +28,7 @@ secrets  = ["encryption_options.passphrase", "encryption_options.key"]
 ignore   = ["create_ancestors", "inherit_encryption", "encryption", "encryption_options", "share_type"]
 match_by = ["name"]
 delete_options = "PoolDatasetDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Snapshot"
@@ -58,7 +58,7 @@ entry    = "PeriodicSnapshotTaskEntry"
 refs     = { dataset = "Dataset" }
 match_by = ["dataset", "naming_schema"]
 delete_options = "PoolSnapshotTaskDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ScrubTask"
@@ -88,7 +88,7 @@ refs      = { source_datasets = "Dataset", target_dataset = "Dataset", periodic_
 secrets   = ["encryption_key"]
 unordered = ["source_datasets", "periodic_snapshot_tasks"]
 match_by  = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ReplicationSettings"
@@ -193,7 +193,7 @@ delete   = "sharing.smb.delete"
 entry    = "SharingSMBEntry"
 refs     = { path = { kind = "Dataset", format = "/mnt/{}" } }
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NfsShare"
@@ -209,7 +209,7 @@ entry    = "SharingNFSEntry"
 refs      = { path = { kind = "Dataset", format = "/mnt/{}" } }
 unordered = ["networks", "hosts", "aliases"]
 match_by  = ["path"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiTarget"
