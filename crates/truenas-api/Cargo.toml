@@ -14,3 +14,16 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+chrono               = { version = "0.4", default-features = false, features = ["serde"] }
+regress              = "0.12"
+serde.workspace      = true
+serde_json.workspace = true
+
+[build-dependencies]
+heck         = "0.5"
+prettyplease = "0.3"
+# The schemars typify speaks; the crate itself has no schemars dependency yet.
+schemars08   = { package = "schemars", version = "0.8" }
+serde_json   = { version = "1", features = ["preserve_order"] }
+syn          = { version = "3", features = ["full"] }
+typify       = "0.10"
