@@ -4,9 +4,8 @@ use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context as _, Result};
 use clap::{Args, Parser, Subcommand};
-use kube::CustomResourceExt;
 use truenas_operator::{
-    crd::ProviderConfig,
+    kinds,
     logging::{self, LogFormat},
 };
 
@@ -57,21 +56,14 @@ enum Command {
     Crds,
 }
 
-/// Every CRD this operator serves, in install order.
-fn crds()
--> Vec<k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition>
-{
-    vec![ProviderConfig::crd()]
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     logging::init(cli.logging.log_format).context("initialise logging")?;
     match cli.command {
         Command::Crds => {
-            for crd in crds() {
-                print!("---\n{}", serde_yaml_ng::to_string(&crd)?);
+            for crd in kinds::crds() {
+                print!("---\n{}", truenas_operator::yaml::to_string(&crd)?);
             }
             Ok(())
         }

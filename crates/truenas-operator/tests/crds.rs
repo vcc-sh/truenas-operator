@@ -31,4 +31,14 @@ fn crds_prints_a_yaml_stream_starting_with_provider_config() {
         spec["properties"]["apiKeySecretRef"]["properties"]["key"]["default"],
         "api-key"
     );
+    // ZFS enums say `ON`/`OFF`; a YAML 1.1 reader (kubectl) takes those for booleans unless quoted.
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("- \"ON\"\n"), "no quoted ON in the stream");
+    assert!(
+        !text
+            .lines()
+            .any(|l| matches!(l.trim(), "- ON" | "- OFF" | "- yes" | "- no")),
+        "an unquoted YAML 1.1 boolean"
+    );
+    assert_eq!(docs.len(), truenas_operator::kinds::crds().len());
 }

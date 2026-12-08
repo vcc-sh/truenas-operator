@@ -54,8 +54,6 @@ impl JsonSchema for NoDeleteOptions {
 /// `for_provider` is the `spec.forProvider` type, normally a generated newtype over JSON whose
 /// schema the build derived from the API's create body; `delete_options` is the delete method's
 /// options type, or [`NoDeleteOptions`].
-// Used by the generated kinds (Task 2); the allow goes with them.
-#[allow(unused_macros)]
 macro_rules! managed_kind {
     (@define
         $(#[doc = $doc:literal])*
@@ -207,7 +205,6 @@ macro_rules! managed_kind {
         );
     };
 }
-#[allow(unused_imports)]
 pub(crate) use managed_kind;
 
 /// The fields every managed custom resource has; implemented by [`managed_kind!`].

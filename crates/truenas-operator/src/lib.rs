@@ -5,10 +5,16 @@
 //! `UpToDate` conditions, an `external-name` annotation) without requiring Crossplane.
 //!
 //! - [`crd`]: the shared custom-resource types and the `ProviderConfig` CRD.
-//! - [`logging`]: the process-wide tracing subscriber.
+//! - [`kind`]: what the build knows about a kind; [`kinds`]: the kinds themselves, generated
+//!   from `kinds.toml` and the API dump.
+//! - [`logging`]: the process-wide tracing subscriber; [`yaml`]: YAML a YAML 1.1 reader agrees
+//!   with.
 
 pub mod crd;
+pub mod kind;
+pub mod kinds;
 pub mod logging;
+pub mod yaml;
 
 /// The operator's domain: API group of [`ProviderConfig`](crd::ProviderConfig) and the prefix of
 /// every annotation, label and finalizer. The managed kinds live in groups under it.

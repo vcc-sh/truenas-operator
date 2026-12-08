@@ -1,0 +1,226 @@
+//! The CRDs the build generates from `kinds.toml` and the API dump.
+
+use serde_json::{Value, json};
+use truenas_operator::{
+    crd::Managed,
+    kind::{Identity, Kind, Mode},
+    kinds::{Dataset, Group, RefKind, SshSettings, User, VmDevice, crds},
+};
+
+fn crd<K: Managed>() -> Value {
+    serde_json::to_value(K::crd()).unwrap()
+}
+
+fn spec_schema<K: Managed>() -> Value {
+    crd::<K>()["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"].clone()
+}
+
+fn for_provider_schema<K: Managed>() -> Value {
+    spec_schema::<K>()["properties"]["forProvider"].clone()
+}
+
+#[test]
+fn secret_fields_are_unwritable_inline() {
+    let fp = for_provider_schema::<User>();
+    assert_eq!(fp["properties"]["password"]["maxLength"], 0, "{fp}");
+    assert_eq!(fp["properties"]["password"]["type"], "string");
+    let required = fp["properties"]["passwordSecretRef"]["required"]
+        .as_array()
+        .unwrap();
+    assert!(
+        required.contains(&json!("name")) && required.contains(&json!("key")),
+        "{required:?}"
+    );
+    assert!(
+        fp["required"]
+            .as_array()
+            .is_none_or(|r| !r.contains(&json!("password")))
+    );
+    let ds = for_provider_schema::<Dataset>();
+    let enc = &ds["properties"]["encryption_options"]["properties"];
+    assert_eq!(enc["passphrase"]["maxLength"], 0);
+    assert_eq!(enc["passphraseSecretRef"]["type"], "object");
+    assert_eq!(enc["keySecretRef"]["type"], "object");
+}
+
+#[test]
+fn refs_get_siblings_and_lists_singularise() {
+    let fp = for_provider_schema::<User>();
+    assert_eq!(fp["properties"]["groupRef"]["required"], json!(["name"]));
+    assert_eq!(fp["properties"]["groupRefs"]["type"], "array");
+    assert_eq!(
+        fp["properties"]["groupRefs"]["items"]["required"],
+        json!(["name"])
+    );
+    assert_eq!(
+        for_provider_schema::<Dataset>()["properties"]["parentRef"]["type"],
+        "object"
+    );
+    // `name` is still a property but no longer required: the parent may supply its prefix.
+    assert!(
+        for_provider_schema::<Dataset>()["required"]
+            .as_array()
+            .is_none_or(|r| !r.contains(&json!("name")))
+    );
+    assert_eq!(
+        for_provider_schema::<VmDevice>()["properties"]["vmRef"]["type"],
+        "object"
+    );
+}
+
+#[test]
+fn delete_options_come_from_the_delete_method() {
+    let spec = spec_schema::<Dataset>();
+    assert_eq!(
+        spec["properties"]["deleteOptions"]["properties"]["recursive"]["type"],
+        "boolean"
+    );
+    assert_eq!(
+        spec["properties"]["deleteOptions"]["properties"]["force"]["type"],
+        "boolean"
+    );
+    assert!(
+        spec_schema::<SshSettings>()["properties"]
+            .get("deleteOptions")
+            .is_none()
+    );
+    assert_eq!(
+        spec_schema::<Group>()["properties"]["deleteOptions"]["properties"]["delete_users"]["type"],
+        "boolean"
+    );
+}
+
+fn walk(node: &Value, path: &str, problems: &mut Vec<String>) {
+    let Value::Object(map) = node else {
+        return;
+    };
+    for forbidden in [
+        "$ref",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "additionalProperties",
+        "$defs",
+        "const",
+        "discriminator",
+    ] {
+        if map.contains_key(forbidden) {
+            problems.push(format!("{path}: has {forbidden}"));
+        }
+    }
+    let typed = map.contains_key("type")
+        || map.get("x-kubernetes-preserve-unknown-fields") == Some(&json!(true))
+        || map.get("x-kubernetes-int-or-string") == Some(&json!(true));
+    let is_schema = map.contains_key("properties")
+        || map.contains_key("items")
+        || map.contains_key("description")
+        || map.contains_key("type");
+    if is_schema && !typed && !path.ends_with("/metadata") {
+        problems.push(format!("{path}: no type"));
+    }
+    if let Some(Value::Object(props)) = map.get("properties") {
+        for (k, v) in props {
+            walk(v, &format!("{path}/{k}"), problems);
+        }
+    }
+    if let Some(items) = map.get("items") {
+        walk(items, &format!("{path}[]"), problems);
+    }
+}
+
+#[test]
+fn the_schema_is_structural() {
+    let mut problems = Vec::new();
+    for crd in crds() {
+        let v = serde_json::to_value(&crd).unwrap();
+        let name = v["spec"]["names"]["kind"].as_str().unwrap().to_owned();
+        walk(
+            &v["spec"]["versions"][0]["schema"]["openAPIV3Schema"],
+            &name,
+            &mut problems,
+        );
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(crds().len() >= 14, "{}", crds().len());
+}
+
+#[test]
+fn zfs_properties_are_inferred() {
+    assert!(
+        Dataset::COMPARE.contains(&("/compression", Mode::ZfsProperty)),
+        "{:?}",
+        Dataset::COMPARE
+    );
+    assert!(Dataset::COMPARE.contains(&("/volsize", Mode::ZfsProperty)));
+    assert!(!Dataset::COMPARE.iter().any(|(p, _)| *p == "/name"));
+    assert!(User::COMPARE.contains(&("/group", Mode::IdOf)));
+}
+
+#[test]
+fn unobservable_fields_are_ignored() {
+    for p in [
+        "/create_ancestors",
+        "/inherit_encryption",
+        "/encryption_options",
+        "/share_type",
+    ] {
+        assert!(Dataset::IGNORE.contains(&p), "{p} in {:?}", Dataset::IGNORE);
+    }
+    assert!(User::IGNORE.contains(&"/group_create"));
+    assert!(!User::IGNORE.contains(&"/username"));
+}
+
+#[test]
+fn secret_pointers_are_nested() {
+    assert_eq!(
+        Dataset::SECRET_BODY,
+        ["/encryption_options/key", "/encryption_options/passphrase"]
+    );
+    assert_eq!(User::SECRET_BODY, ["/password"]);
+    assert!(SshSettings::SECRET_ENTRY.contains(&"/privatekey"));
+    assert!(SshSettings::SECRET_ENTRY.contains(&"/host_rsa_key"));
+    assert!(!SshSettings::SECRET_ENTRY.contains(&"/host_rsa_key_pub"));
+    // The display device's password sits inside the `attributes` union.
+    assert_eq!(VmDevice::SECRET_BODY, ["/attributes/password"]);
+    assert_eq!(VmDevice::SECRET_ENTRY, ["/attributes/password"]);
+    let attrs = &for_provider_schema::<VmDevice>()["properties"]["attributes"]["properties"];
+    assert_eq!(attrs["password"]["maxLength"], 0);
+    assert_eq!(attrs["passwordSecretRef"]["type"], "object");
+}
+
+#[test]
+fn a_vm_device_schema_merges_the_attribute_variants() {
+    let a = &for_provider_schema::<VmDevice>()["properties"]["attributes"];
+    assert_eq!(a["type"], "object", "{a}");
+    assert!(
+        a["properties"]["dtype"]["enum"].as_array().unwrap().len() >= 7,
+        "{}",
+        a["properties"]["dtype"]
+    );
+    assert_eq!(a["properties"]["path"]["type"], "string");
+}
+
+#[test]
+fn identities_and_methods_follow_the_overlay() {
+    assert_eq!(Dataset::IDENTITY, Identity::Name { field: "id" });
+    assert_eq!(User::IDENTITY, Identity::Integer { field: "id" });
+    assert_eq!(SshSettings::IDENTITY, Identity::Singleton);
+    assert_eq!(Dataset::METHODS.read.name, "pool.dataset.query");
+    assert_eq!(SshSettings::METHODS.read.name, "ssh.config");
+    assert!(SshSettings::METHODS.create.is_none() && SshSettings::METHODS.delete.is_none());
+    assert_eq!(
+        Dataset::METHODS.delete.map(|m| m.name),
+        Some("pool.dataset.delete")
+    );
+    assert_eq!((Dataset::DATA_BEARING, User::DATA_BEARING), (true, false));
+    assert_eq!(RefKind::Group.identity(), Identity::Integer { field: "id" });
+    assert_eq!(RefKind::Dataset.identity(), Identity::Name { field: "id" });
+    assert_eq!(Dataset::PARENT, Some(RefKind::Dataset));
+    assert_eq!(
+        User::REFS.iter().map(|r| r.sibling).collect::<Vec<_>>(),
+        ["groupRef", "groupRefs"]
+    );
+    assert_eq!(User::MATCH_BY, ["username"]);
+    assert_eq!(Dataset::ROLES.create, ["DATASET_WRITE"]);
+    assert!(Dataset::UNORDERED.is_empty() && User::UNORDERED == ["/groups"]);
+}
