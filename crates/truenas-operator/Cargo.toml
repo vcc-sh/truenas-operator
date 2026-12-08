@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace             = true
+axum                         = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 chrono.workspace             = true
 clap.workspace               = true
 futures.workspace            = true
@@ -36,8 +37,10 @@ truenas-api                  = { path = "../truenas-api" }
 zeroize.workspace            = true
 
 [dev-dependencies]
-assert_cmd   = "2.2"
-truenas-mock = { path = "../truenas-mock" }
+assert_cmd     = "2.2"
+http-body-util = "0.1"
+tower          = { version = "0.5", features = ["util"] }
+truenas-mock   = { path = "../truenas-mock" }
 
 [build-dependencies]
 heck       = "0.5"

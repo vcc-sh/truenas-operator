@@ -96,7 +96,7 @@ fn main() {
     }
 
     out.push_str("/// Invoke `$m!(<Kind>)` once per implemented kind, generated ones first in overlay order, then the hand-written ones.\n");
-    out.push_str("macro_rules! for_each_kind {\n    ($m:ident) => {\n");
+    out.push_str("#[macro_export]\nmacro_rules! for_each_kind {\n    ($m:ident) => {\n");
     for (k, _) in &bodies {
         out.push_str(&format!("        $m!({});\n", k.kind));
     }

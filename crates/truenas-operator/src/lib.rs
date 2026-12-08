@@ -8,6 +8,9 @@
 //! - [`compare`], [`refs`], [`secrets`]: desired against observed, `…Ref` and `…SecretRef`
 //!   resolution, all over JSON so one implementation serves every kind.
 //! - [`external`]: observe, create, update and delete on the box, generic over a kind.
+//! - [`reconcile`]: the managed-resource lifecycle, one implementation for every kind;
+//!   [`provider`]: `ProviderConfig` to a connected client; [`metrics`] and [`http`]: what
+//!   Prometheus and the kubelet see.
 //! - [`kind`]: what the build knows about a kind; [`kinds`]: the kinds themselves, generated
 //!   from `kinds.toml` and the API dump.
 //! - [`logging`]: the process-wide tracing subscriber; [`yaml`]: YAML a YAML 1.1 reader agrees
@@ -17,9 +20,13 @@ pub mod compare;
 pub mod crd;
 pub mod error;
 pub mod external;
+pub mod http;
 pub mod kind;
 pub mod kinds;
 pub mod logging;
+pub mod metrics;
+pub mod provider;
+pub mod reconcile;
 pub mod refs;
 pub mod secrets;
 pub mod yaml;
