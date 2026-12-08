@@ -1,0 +1,16 @@
+[package]
+name                   = "truenas-api"
+version.workspace      = true
+description            = "Client for the TrueNAS JSON-RPC API: types and operations generated from the middleware's API dump over a hand-written transport"
+readme                 = "README.md"
+keywords               = ["truenas", "nas", "api-client"]
+categories             = ["api-bindings"]
+edition.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

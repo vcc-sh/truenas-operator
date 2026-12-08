@@ -1,0 +1,5 @@
+# imports_granularity and group_imports are nightly-only: stable `cargo fmt` warns and ignores
+# them; `cargo +nightly fmt` applies them. CI checks both.
+imports_granularity = "Crate"
+group_imports       = "StdExternalCrate"
+max_width           = 100
