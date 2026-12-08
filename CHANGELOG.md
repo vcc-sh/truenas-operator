@@ -17,3 +17,24 @@ one version.
   a secret-looking name nobody has decided on.
 - `kinds.toml`, the resource surface (82 kinds, all planned), and `docs/coverage.md`, the
   generated table of which API service each kind covers and how far along it is.
+- `truenas-api` client: one WebSocket to the pinned `/api/v25.10.5` path, the official
+  client's handshake (`core.set_options`, `auth.login_ex` with an API key, `core.subscribe`),
+  multiplexed calls routed by id, typed errors (`Api`, `RoleDenied`, `TooManyCalls`, `Timeout`,
+  `Disconnected`, `ApiVersionUnsupported`, ...), rustls with system roots, extra PEM roots or
+  no verification.
+- Jobs: `submit` with progress, `call_job`, `wait_job` to resume a job from a recorded id,
+  `jobs`, `job`, `abort_job`; waits subscribe to `core.get_jobs` events before reading the
+  snapshot so no terminal state is missed, and report `JobGone` when the box no longer lists it.
+- Reconnect with jittered exponential backoff and a `ClientState` watch; calls made during an
+  outage wait for the new connection; `call_with_retry` for calls that failed before running;
+  at most 18 calls in flight per connection.
+- Prometheus metrics under `truenas_client_` (calls by method and outcome, duration, in-flight,
+  reconnects, connected, jobs by final state, role rejections).
+- `spec` feature: the vendored dump at runtime, with `MethodSpec::validate` checking positional
+  parameters against a method's schema offline.
+- `truenasctl`: `info`, `call` (offline validation, `--wait` for jobs, `--roles` to see what a
+  method needs without sending it, `--no-validate`), `jobs list|wait|abort|logs`; the API key
+  comes from the environment or a file, never a flag; exit codes 1–5 separate usage, API, job,
+  role and reachability failures.
+- `truenas-mock`, a WebSocket server speaking the box's protocol for the test suite, and
+  `scripts/live-smoke.sh` for a hand-run check against a real box.

@@ -1,0 +1,31 @@
+[package]
+name                   = "truenasctl"
+version.workspace      = true
+description            = "Command-line companion to truenas-api: call any method of a TrueNAS box, with offline parameter checks and job waiting"
+publish                = false
+edition.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "truenasctl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace     = true
+clap.workspace       = true
+serde.workspace      = true
+serde_json.workspace = true
+serde_yaml_ng        = "0.10"
+tokio                = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing.workspace    = true
+tracing-subscriber   = { version = "0.3", features = ["env-filter"] }
+truenas-api          = { path = "../truenas-api", features = ["spec"] }
+
+[dev-dependencies]
+assert_cmd   = "2.2"
+truenas-mock = { path = "../truenas-mock" }

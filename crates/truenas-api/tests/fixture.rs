@@ -129,3 +129,8 @@ fn fields_named_like_schema_keywords_survive() {
     );
     assert_eq!(<op::svc_three::Get as Operation>::METHOD, "svc.three.get");
 }
+
+#[test]
+fn fixture_build_names_itself() {
+    assert_eq!(truenas_api::API_VERSION, "v0.0.0-fixture");
+}

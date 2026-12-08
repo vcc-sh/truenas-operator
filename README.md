@@ -14,7 +14,11 @@ Milestone 1 is done: `truenas-api` carries types and one operation per method fo
 API, generated from the middleware's own dump, with secret-valued fields typed so they cannot be
 printed; [`docs/coverage.md`](docs/coverage.md) lists every API service, which resource kind
 covers it, and how far along it is. That table is the honest status of the project at any
-moment. Milestone 2, the transport and the `truenasctl` CLI, is next.
+moment. Milestone 2 is done: the client speaks the box's JSON-RPC over one WebSocket, logs in
+with an API key, follows jobs, reconnects with backoff and exports metrics
+([`docs/client.md`](docs/client.md)); `truenasctl` puts it in a shell, checking every call
+against the API document before sending it ([`docs/truenasctl.md`](docs/truenasctl.md)).
+Milestone 3, the operator core and the first kinds, is next.
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
 crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource
@@ -32,10 +36,13 @@ iXsystems, Inc.
 | Path | What |
 |---|---|
 | `crates/truenas-api` | Generated types and operations over a hand-written JSON-RPC transport |
+| `crates/truenasctl` | The CLI: `info`, `call` with offline parameter checks and job waiting, `jobs` |
+| `crates/truenas-mock` | A mock box for the tests (not published) |
+| `docs/client.md` | How the client behaves: calls, jobs, reconnecting, metrics |
+| `docs/truenasctl.md` | The CLI guide, exit codes, the `--roles` workflow |
 | `docs/coverage.md` | The resource surface and its status (generated) |
 
-`truenasctl` and the operator crate arrive in the following milestones. See `AGENTS.md` for
-how to work in the repository.
+The operator crate arrives in milestone 3. See `AGENTS.md` for how to work in the repository.
 
 ## License
 

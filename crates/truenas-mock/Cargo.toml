@@ -1,0 +1,23 @@
+[package]
+name         = "truenas-mock"
+description  = "An in-process TrueNAS that scripts replies, events and disconnects for tests"
+publish      = false
+version.workspace      = true
+edition.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace           = true
+parking_lot.workspace       = true
+serde_json.workspace        = true
+tokio                       = { workspace = true, features = ["net", "rt", "sync", "time", "macros"] }
+tokio-tungstenite.workspace = true
+truenas-api                 = { path = "../truenas-api" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }

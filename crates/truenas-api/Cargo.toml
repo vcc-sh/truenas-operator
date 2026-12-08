@@ -14,12 +14,40 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-chrono               = { version = "0.4", default-features = false, features = ["serde"] }
-expunge              = { version = "0.3", features = ["zeroize"] }
-regress              = "0.12"
-serde.workspace      = true
-serde_json.workspace = true
-zeroize              = "1"
+chrono                = { version = "0.4", default-features = false, features = ["serde"] }
+expunge               = { version = "0.3", features = ["zeroize"] }
+fastrand              = "2"
+futures.workspace     = true
+jsonschema            = { version = "0.65", optional = true, default-features = false }
+parking_lot.workspace = true
+prometheus-client.workspace = true
+regress               = "0.12"
+# rustls on aws-lc-rs, one TLS stack with no OpenSSL: the same build on a workstation, in CI
+# and in a distroless container. `insecure_skip_verify` installs a verifier that accepts any
+# certificate for boxes still on their factory self-signed certificate.
+rustls                = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
+rustls-native-certs   = "0.8"
+rustls-pki-types      = { version = "1", features = ["std"] }
+serde.workspace       = true
+serde_json            = { workspace = true, features = ["preserve_order"] }
+strum.workspace       = true
+thiserror.workspace   = true
+tokio                 = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-tungstenite     = { workspace = true, features = ["rustls-tls-native-roots"] }
+tracing.workspace     = true
+url                   = "2"
+uuid.workspace        = true
+zeroize               = "1"
+
+[features]
+# Parse the vendored API dump at runtime: method lookup and offline parameter validation.
+spec = ["dep:jsonschema"]
+
+[dev-dependencies]
+prometheus-client.workspace = true
+futures.workspace           = true
+tokio                       = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+truenas-mock                = { path = "../truenas-mock" }
 
 [build-dependencies]
 heck         = "0.5"
