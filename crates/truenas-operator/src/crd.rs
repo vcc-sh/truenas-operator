@@ -192,6 +192,42 @@ pub enum Reason {
     Conflict,
     /// The box does not serve the pinned API version.
     ApiVersionUnsupported,
+    /// The kind admits `Observe` only and the policies ask for a write.
+    ObserveOnly,
+    /// The update succeeded but a hook after it (`ui-restart`, `service-reload`) failed.
+    HookFailed,
+}
+
+/// The CRD with `managementPolicies` narrowed to `Observe` when the kind is observe-only; the
+/// API server then refuses a write policy before the reconciler ever sees it.
+pub fn restrict_observe_only(
+    mut crd: k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition,
+    observe_only: bool,
+) -> k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition {
+    use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::{
+        JSON, JSONSchemaPropsOrArray,
+    };
+    if !observe_only {
+        return crd;
+    }
+    for version in &mut crd.spec.versions {
+        let Some(items) = version
+            .schema
+            .as_mut()
+            .and_then(|s| s.open_api_v3_schema.as_mut())
+            .and_then(|s| s.properties.as_mut())
+            .and_then(|p| p.get_mut("spec"))
+            .and_then(|s| s.properties.as_mut())
+            .and_then(|p| p.get_mut("managementPolicies"))
+            .and_then(|m| m.items.as_mut())
+        else {
+            continue;
+        };
+        if let JSONSchemaPropsOrArray::Schema(schema) = items {
+            schema.enum_ = Some(vec![JSON(serde_json::json!("Observe"))]);
+        }
+    }
+    crd
 }
 
 /// A status condition, in the shape of `metav1.Condition`.

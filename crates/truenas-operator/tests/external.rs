@@ -12,7 +12,10 @@ use truenas_operator::{
     Error,
     external::{Deletion, External, ExternalContext, JobBracket, NoBracket, call},
     kind::Method,
-    kinds::{Dataset, Group, SnapshotTask, SshSettings, SystemService, User},
+    kinds::{
+        Dataset, Group, SnapshotTask, SshSettings, SystemGeneralSettings, SystemService, User,
+    },
+    reconcile::update_with_hooks,
 };
 
 async fn context(m: &MockBox) -> ExternalContext {
@@ -326,4 +329,55 @@ async fn find_matches_every_match_by_field() {
             .is_none()
     );
     assert_eq!(params(&m, "pool.snapshottask.query").len(), 1);
+}
+
+#[tokio::test]
+async fn ui_restart_follows_a_successful_update_only() {
+    let m = MockBox::start().await;
+    m.on("system.general.update", |p| {
+        if p[0]["ui_port"] == 8080 {
+            Reply::ok(json!({"id": 1, "ui_port": 8080}))
+        } else {
+            Reply::errname("EINVAL", "bad port")
+        }
+    });
+    m.on("system.general.ui_restart", |_| Reply::ok(json!(null)));
+    let cx = context(&m).await;
+    let updated =
+        update_with_hooks::<SystemGeneralSettings>(&cx, "system.general", json!({"ui_port": 8080}))
+            .await
+            .unwrap();
+    assert_eq!(updated["ui_port"], 8080);
+    assert_eq!(
+        params(&m, "system.general.ui_restart"),
+        vec![vec![json!({"delay": 0})]]
+    );
+    assert!(
+        update_with_hooks::<SystemGeneralSettings>(&cx, "system.general", json!({"ui_port": 1}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        params(&m, "system.general.ui_restart").len(),
+        1,
+        "no restart after a failed update"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_hook_is_reported_as_such() {
+    let m = MockBox::start().await;
+    m.on("system.general.update", |_| {
+        Reply::ok(json!({"id": 1, "ui_port": 8080}))
+    });
+    m.on("system.general.ui_restart", |_| {
+        Reply::errname("EFAULT", "ui is busy")
+    });
+    let cx = context(&m).await;
+    let err =
+        update_with_hooks::<SystemGeneralSettings>(&cx, "system.general", json!({"ui_port": 8080}))
+            .await
+            .unwrap_err();
+    assert!(matches!(err, Error::Hook { .. }), "{err}");
+    assert!(err.to_string().contains("ui-restart"), "{err}");
 }

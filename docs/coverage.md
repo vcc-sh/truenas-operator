@@ -8,8 +8,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|
 | Services in the dump | 117 |
 | Kinds | 82 |
-| planned | 68 |
-| implemented | 0 |
+| planned | 66 |
+| implemented | 2 |
 | verified | 14 |
 
 ## `storage.truenas.vcc.sh`
@@ -94,7 +94,7 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `ssh` | singleton | `SshSettings` | call |  | verified |
 | `support` | singleton | `SupportSettings` | call |  | planned |
 | `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | planned |
-| `system.general` | singleton | `SystemGeneralSettings` | call |  | planned |
+| `system.general` | singleton | `SystemGeneralSettings` | call |  | implemented |
 | `system.ntpserver` | collection | `NtpServer` | call |  | planned |
 | `system.security` | singleton | `SystemSecuritySettings` | job |  | planned |
 | `systemdataset` | singleton | `SystemDatasetSettings` | job |  | planned |
@@ -111,7 +111,7 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `ftp` | singleton | `FtpSettings` | call |  | planned |
 | `interface` | collection | `Interface` | call |  | planned |
 | `network.configuration` | singleton | `NetworkSettings` | call |  | planned |
-| `staticroute` | collection | `StaticRoute` | call |  | planned |
+| `staticroute` | collection | `StaticRoute` | call |  | implemented (observe-only: a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
 
 ## `virt.truenas.vcc.sh`
 

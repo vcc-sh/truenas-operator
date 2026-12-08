@@ -113,7 +113,7 @@ fn main() {
         "/// Every CRD this operator serves, `ProviderConfig` first, then the kinds in overlay order.\n\
          pub fn crds() -> Vec<CustomResourceDefinition> {\n\
          \x20   let mut out = vec![crate::crd::ProviderConfig::crd()];\n\
-         \x20   macro_rules! push {\n        ($k:ident) => {\n            out.push(<$k as CustomResourceExt>::crd());\n        };\n    }\n\
+         \x20   macro_rules! push {\n        ($k:ident) => {\n            out.push(crate::crd::restrict_observe_only(<$k as CustomResourceExt>::crd(), <$k as Kind>::OBSERVE_ONLY));\n        };\n    }\n\
          \x20   for_each_kind!(push);\n    out\n}\n",
     );
 
@@ -163,6 +163,11 @@ struct KindEntry {
     delete_options: Option<String>,
     /// `extra` query options sent with every read of a collection kind.
     query_extra: Option<toml::Table>,
+    /// Why the kind admits `Observe` only (its correct hook is not implemented).
+    observe_only: Option<String>,
+    /// Hooks run after a successful update: `ui-restart`, `service-reload:<service>`.
+    #[serde(default)]
+    after_update: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1225,6 +1230,28 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
     s.push_str(&format!(
         "    const CREATE_ONLY: &'static [&'static str] = {};\n",
         str_slice(&b.create_only)
+    ));
+    s.push_str(&format!(
+        "    const OBSERVE_ONLY: bool = {};\n",
+        k.observe_only.is_some()
+    ));
+    let hooks: Vec<String> = k
+        .after_update
+        .iter()
+        .map(|h| match h.split_once(':') {
+            None if h == "ui-restart" => "Hook::UiRestart".to_string(),
+            Some(("service-reload", service)) if !service.is_empty() => {
+                format!("Hook::ServiceReload({})", lit(service))
+            }
+            _ => panic!(
+                "kinds.toml: {}: after_update names {h}; the hooks are ui-restart and service-reload:<service>",
+                k.kind
+            ),
+        })
+        .collect();
+    s.push_str(&format!(
+        "    const AFTER_UPDATE: &'static [Hook] = &[{}];\n",
+        hooks.join(", ")
     ));
     if let Some(extra) = &k.query_extra {
         let extra = serde_json::to_string(extra).expect("a TOML table is JSON");

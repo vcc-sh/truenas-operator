@@ -20,6 +20,7 @@ pub mod compare;
 pub mod crd;
 pub mod error;
 pub mod external;
+pub mod hooks;
 pub mod http;
 pub mod kind;
 pub mod kinds;

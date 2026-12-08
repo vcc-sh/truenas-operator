@@ -83,6 +83,25 @@ pub struct Ref {
     pub list: bool,
 }
 
+/// A call made after a successful update because the update alone does not take effect; the
+/// overlay's `after_update` names them from this closed set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hook {
+    /// `system.general.ui_restart`: UI address, port and protocol changes.
+    UiRestart,
+    /// `service.reload` of the named service.
+    ServiceReload(&'static str),
+}
+
+impl std::fmt::Display for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UiRestart => f.write_str("ui-restart"),
+            Self::ServiceReload(service) => write!(f, "service-reload:{service}"),
+        }
+    }
+}
+
 /// A kind the build generated from the overlay: its `forProvider` is JSON validated by the CRD
 /// schema, and its box calls are the generic ones.
 pub trait Kind: Managed {
@@ -110,6 +129,11 @@ pub trait Kind: Managed {
     const PARENT: Option<RefKind>;
     const DATA_BEARING: bool;
     const ROLES: Roles;
+    /// The kind admits `managementPolicies: [Observe]` only: its correct after-update hook is
+    /// not implemented, so a write could leave the box in a state the operator cannot finish.
+    const OBSERVE_ONLY: bool;
+    /// Calls made, in order, after a successful update.
+    const AFTER_UPDATE: &'static [Hook];
     /// Options sent as the second parameter of every query (`extra` is per-service: a dataset
     /// is read without its child tree).
     fn query_options() -> serde_json::Value {

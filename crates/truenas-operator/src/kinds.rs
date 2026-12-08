@@ -8,7 +8,7 @@ pub use system_service::{ServiceName, SystemService};
 
 use crate::{
     crd::managed::managed_kind,
-    kind::{Identity, Kind, Method, Methods, Mode, Overlay, Ref, Roles, schema_newtype},
+    kind::{Hook, Identity, Kind, Method, Methods, Mode, Overlay, Ref, Roles, schema_newtype},
 };
 
 include!(concat!(env!("OUT_DIR"), "/kinds.rs"));

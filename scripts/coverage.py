@@ -115,6 +115,12 @@ def validate_overlay(k: dict, kinds_by_name: dict, methods: dict, entry: dict) -
         for field in k.get(key, []):
             if not has_dotted(field, body):
                 errors.append(f"{label}: {key} names {field}, which is not a body field")
+    for hook in k.get("after_update", []):
+        name, _, service = hook.partition(":")
+        if not (hook == "ui-restart" or (name == "service-reload" and service)):
+            errors.append(f"{label}: after_update names {hook}; the hooks are ui-restart and service-reload:<service>")
+    if "observe_only" in k and not isinstance(k["observe_only"], str):
+        errors.append(f"{label}: observe_only is the reason, a string")
     for field, mode in (k.get("compare") or {}).items():
         if field not in body:
             errors.append(f"{label}: compare names {field}, which is not a body field")
@@ -231,7 +237,10 @@ def render(dump: dict, kinds: list[dict], excluded: list[dict], services: dict, 
             shape = shape_of(services[k["service"]])
             job = any(methods[k[w]].get("job") for w in WRITES if w in k)
             data = "data-bearing" if k.get("data_bearing") else ""
-            lines.append(f"| `{k['service']}` | {shape} | `{k['kind']}` | {'job' if job else 'call'} | {data} | {k['status']} |")
+            status = k["status"]
+            if k.get("observe_only"):
+                status += f" (observe-only: {k['observe_only']})"
+            lines.append(f"| `{k['service']}` | {shape} | `{k['kind']}` | {'job' if job else 'call'} | {data} | {status} |")
         lines.append("")
     lines += ["## Left out on purpose", "", "| Service | Shape | Why |", "|---|---|---|"]
     for service in sorted(left_out):

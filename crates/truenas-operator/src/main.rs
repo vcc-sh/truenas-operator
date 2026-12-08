@@ -14,10 +14,7 @@ use truenas_operator::{
     external::External,
     for_each_kind,
     http::{self, Readiness},
-    kinds::{
-        self, CronTask, Dataset, Group, NfsSettings, NfsShare, ReplicationTask, SmbSettings,
-        SmbShare, SnapshotTask, SshSettings, SystemService, User, VirtualMachine, VmDevice,
-    },
+    kinds,
     logging::{self, LogFormat},
     provider::run_provider_controller,
     reconcile::{Context, run_controller},
@@ -158,7 +155,7 @@ async fn run(poll_interval: Duration, http_addr: SocketAddr) -> Result<()> {
     );
     macro_rules! spawn {
         ($kind:ident) => {
-            spawn_controller::<$kind>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<kinds::$kind>(&mut tasks, &ctx, &shutdown);
         };
     }
     for_each_kind!(spawn);

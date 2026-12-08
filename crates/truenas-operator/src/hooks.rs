@@ -1,0 +1,25 @@
+//! The calls an update needs after it: the closed set the overlay's `after_update` names.
+
+use serde_json::json;
+
+use crate::{Error, external::ExternalContext, kind::Hook};
+
+/// Run one hook; the error names the hook so the condition says what was left undone.
+pub async fn run(cx: &ExternalContext, hook: Hook) -> Result<(), Error> {
+    let result = match hook {
+        Hook::UiRestart => {
+            cx.client
+                .call_raw("system.general.ui_restart", vec![json!({"delay": 0})])
+                .await
+        }
+        Hook::ServiceReload(service) => {
+            cx.client
+                .call_raw("service.reload", vec![json!(service), json!({})])
+                .await
+        }
+    };
+    result.map(|_| ()).map_err(|e| Error::Hook {
+        hook: hook.to_string(),
+        message: e.to_string(),
+    })
+}

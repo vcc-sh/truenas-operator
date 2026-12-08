@@ -114,6 +114,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -629,6 +631,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -888,6 +892,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -1441,6 +1447,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -1877,6 +1885,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -2125,6 +2135,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -2474,6 +2486,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -2712,6 +2726,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -3030,6 +3046,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -3271,6 +3289,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -3490,6 +3510,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -3523,6 +3545,263 @@ spec:
         required:
         - spec
         title: CronTask
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: systemgeneralsettings.system.truenas.vcc.sh
+spec:
+  group: system.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: SystemGeneralSettings
+    plural: systemgeneralsettings
+    shortNames:
+    - tnsgs
+    singular: systemgeneralsettings
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SystemGeneralSettingsSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`system.general` objects on the box (`SystemGeneralEntry`). Update System General Service Configuration.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  ds_auth:
+                    description: Controls whether configured Directory Service users that are granted with Privileges are allowed to log in to the Web UI or use TrueNAS API.
+                    type: boolean
+                  kbdmap:
+                    description: System keyboard layout mapping.
+                    type: string
+                  rollback_timeout:
+                    description: Timeout in seconds for automatic rollback of UI changes. `null` for no timeout.
+                    nullable: true
+                    type: integer
+                  timezone:
+                    description: System timezone identifier.
+                    minLength: 1
+                    type: string
+                  ui_address:
+                    description: A list of valid IPv4 addresses which the system will listen on.
+                    items:
+                      type: string
+                    minItems: 1
+                    type: array
+                  ui_allowlist:
+                    description: A list of IP addresses and networks that are allow to use API and UI. If this list is empty, then all IP addresses are allowed to use API and UI.
+                    items:
+                      type: string
+                    type: array
+                  ui_certificate:
+                    description: Used to enable HTTPS access to the system. If `ui_certificate` is not configured on boot, it is automatically created by the system.
+                    nullable: true
+                    type: integer
+                  ui_consolemsg:
+                    description: Whether to show console messages on the web UI.
+                    type: boolean
+                  ui_httpsport:
+                    description: HTTPS port for the web UI.
+                    maximum: 65535.0
+                    minimum: 1.0
+                    type: integer
+                  ui_httpsprotocols:
+                    description: Array of TLS protocol versions enabled for HTTPS connections.
+                    items:
+                      enum:
+                      - TLSv1
+                      - TLSv1.1
+                      - TLSv1.2
+                      - TLSv1.3
+                      type: string
+                    type: array
+                  ui_httpsredirect:
+                    description: When set, makes sure that all HTTP requests are converted to HTTPS requests to better enhance security.
+                    type: boolean
+                  ui_port:
+                    description: HTTP port for the web UI.
+                    maximum: 65535.0
+                    minimum: 1.0
+                    type: integer
+                  ui_restart_delay:
+                    description: Delay in seconds before restarting the UI after configuration changes. `null` to use default.
+                    nullable: true
+                    type: integer
+                  ui_v6address:
+                    description: A list of valid IPv6 addresses which the system will listen on.
+                    items:
+                      type: string
+                    minItems: 1
+                    type: array
+                  ui_x_frame_options:
+                    description: X-Frame-Options header policy for web UI security.
+                    enum:
+                    - SAMEORIGIN
+                    - DENY
+                    - ALLOW_ALL
+                    type: string
+                  usage_collection:
+                    description: Whether usage data collection is enabled. `null` if not set.
+                    nullable: true
+                    type: boolean
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - '*'
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: SystemGeneralSettings
         type: object
     served: true
     storage: true
@@ -3737,6 +4016,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -3770,6 +4051,196 @@ spec:
         required:
         - spec
         title: SshSettings
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: staticroutes.network.truenas.vcc.sh
+spec:
+  group: network.truenas.vcc.sh
+  names:
+    categories:
+    - truenas
+    kind: StaticRoute
+    plural: staticroutes
+    shortNames:
+    - tnsr
+    singular: staticroute
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="UpToDate")].status
+      name: UpToDate
+      type: string
+    - jsonPath: .status.externalName
+      name: External-Name
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for StaticRouteSpec via `CustomResource`
+        properties:
+          spec:
+            description: '`staticroute` objects on the box (`StaticRouteEntry`). Create a Static Route.'
+            properties:
+              deletionPolicy:
+                default: Orphan
+                description: Whether deleting this resource deletes the box object. Default `Orphan`.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              forProvider:
+                description: |-
+                  The box object, in the API's own shape. Fields ending in `Ref`/`Refs` name
+                  resources of this operator instead of box ids; `…SecretRef` fields name Secrets.
+                properties:
+                  description:
+                    description: Optional description for this static route.
+                    type: string
+                  destination:
+                    description: Destination network or host for this static route.
+                    minLength: 1
+                    type: string
+                  gateway:
+                    description: Gateway IP address for this static route.
+                    minLength: 1
+                    type: string
+                required:
+                - destination
+                - gateway
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
+                  `Delete`. `["Observe"]` adopts and reports without ever writing.
+                items:
+                  description: |-
+                    What the operator may do to the box object. Crossplane semantics: `*` is everything, an
+                    empty list pauses reconciliation.
+                  enum:
+                  - Observe
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  name: default
+                description: ProviderConfig in this namespace that reaches the box.
+                properties:
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+          status:
+            nullable: true
+            properties:
+              appliedSecrets:
+                description: The Secrets whose values were last sent, by `resourceVersion`.
+                items:
+                  description: |-
+                    A Secret whose value was sent to the box, and the version that was sent. No value and no
+                    hash: an edit to the Secret changes its `resourceVersion`, which is all the operator needs.
+                  properties:
+                    name:
+                      type: string
+                    resourceVersion:
+                      type: string
+                  required:
+                  - name
+                  - resourceVersion
+                  type: object
+                type: array
+              atProvider:
+                description: The box's current object, secrets redacted.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              conditions:
+                default: []
+                items:
+                  description: A status condition, in the shape of `metav1.Condition`.
+                  properties:
+                    lastTransitionTime:
+                      nullable: true
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
+                      - ReferenceNotReady
+                      - CreateIncomplete
+                      - JobPending
+                      - DeleteOptionsRequired
+                      - Conflict
+                      - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
+                      type: string
+                    status:
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
+                      type: string
+                    type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
+                      type: string
+                  required:
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              externalName:
+                description: Id of the managed box object.
+                nullable: true
+                type: string
+              observedGeneration:
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: StaticRoute
         type: object
     served: true
     storage: true
@@ -4047,6 +4518,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -4434,6 +4907,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'
@@ -4635,6 +5110,8 @@ spec:
                       - DeleteOptionsRequired
                       - Conflict
                       - ApiVersionUnsupported
+                      - ObserveOnly
+                      - HookFailed
                       type: string
                     status:
                       description: '`metav1.ConditionStatus`.'

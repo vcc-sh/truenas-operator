@@ -3,12 +3,22 @@
 use serde_json::{Value, json};
 use truenas_operator::{
     crd::Managed,
-    kind::{Identity, Kind, Mode},
-    kinds::{Dataset, Group, RefKind, SshSettings, User, VirtualMachine, VmDevice, crds},
+    kind::{Hook, Identity, Kind, Mode},
+    kinds::{
+        Dataset, Group, RefKind, SshSettings, StaticRoute, SystemGeneralSettings, User,
+        VirtualMachine, VmDevice, crds,
+    },
 };
 
+/// The CRD as the operator serves it (`crds()`), not the raw derive: observe-only kinds have
+/// their policies narrowed there.
 fn crd<K: Managed>() -> Value {
-    serde_json::to_value(K::crd()).unwrap()
+    let name = K::crd().metadata.name.unwrap();
+    let served = crds()
+        .into_iter()
+        .find(|c| c.metadata.name.as_deref() == Some(name.as_str()))
+        .unwrap();
+    serde_json::to_value(served).unwrap()
 }
 
 fn spec_schema<K: Managed>() -> Value {
@@ -250,4 +260,22 @@ fn identities_and_methods_follow_the_overlay() {
     assert_eq!(User::MATCH_BY, ["username"]);
     assert_eq!(Dataset::ROLES.create, ["DATASET_WRITE"]);
     assert!(Dataset::UNORDERED.is_empty() && User::UNORDERED == ["/groups"]);
+}
+
+#[test]
+fn observe_only_schema_admits_observe_alone() {
+    // A kind whose correct hook is not implemented admits `Observe` and nothing else, in the
+    // schema the API server enforces and in the constant the reconciler checks.
+    const { assert!(StaticRoute::OBSERVE_ONLY) };
+    let items = &spec_schema::<StaticRoute>()["properties"]["managementPolicies"]["items"];
+    assert_eq!(items["enum"], json!(["Observe"]), "{items}");
+    const { assert!(!Dataset::OBSERVE_ONLY) };
+    let items = &spec_schema::<Dataset>()["properties"]["managementPolicies"]["items"];
+    assert!(items["enum"].as_array().unwrap().len() > 1, "{items}");
+}
+
+#[test]
+fn after_update_hooks_come_from_the_overlay() {
+    assert_eq!(SystemGeneralSettings::AFTER_UPDATE, [Hook::UiRestart]);
+    assert!(Dataset::AFTER_UPDATE.is_empty());
 }

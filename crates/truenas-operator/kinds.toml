@@ -587,7 +587,10 @@ identity = { kind = "singleton" }
 config   = "system.general.config"
 update   = "system.general.update"
 entry    = "SystemGeneralEntry"
-status   = "planned"
+ignore   = ["rollback_timeout", "ui_restart_delay"]
+unordered = ["ui_httpsprotocols", "ui_address", "ui_v6address", "ui_allowlist"]
+after_update = ["ui-restart"]
+status   = "implemented"
 
 [[kind]]
 kind     = "SystemAdvancedSettings"
@@ -982,7 +985,9 @@ create   = "staticroute.create"
 update   = "staticroute.update"
 delete   = "staticroute.delete"
 entry    = "StaticRouteEntry"
-status   = "planned"
+match_by = ["destination"]
+observe_only = "a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own"
+status   = "implemented"
 
 [[kind]]
 kind     = "NetworkSettings"

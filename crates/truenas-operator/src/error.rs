@@ -38,4 +38,10 @@ pub enum Error {
     /// A create job is still running on the box past the wait; checked again next reconcile.
     #[error("job {} is still running on the box", .0.0)]
     JobPending(JobId),
+    /// The kind admits `managementPolicies: [Observe]` only.
+    #[error("this kind is observe-only: managementPolicies may name Observe alone")]
+    ObserveOnly,
+    /// The update was applied but the hook after it failed; the box may need the call by hand.
+    #[error("hook {hook} after the update failed: {message}")]
+    Hook { hook: String, message: String },
 }

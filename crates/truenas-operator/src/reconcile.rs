@@ -41,7 +41,8 @@ use crate::{
         AppliedSecret, Condition, ConditionType, DeletionPolicy, Managed, ManagementPolicies,
         ManagementPolicy, ProviderConfig, Reason, merge_conditions,
     },
-    external::{Deletion, External, JobBracket},
+    external::{Deletion, External, ExternalContext, JobBracket},
+    hooks,
     kind::{Identity, Kind},
     kinds::{Dataset, Group, RefKind, SnapshotTask, User, VirtualMachine},
     metrics::{ExternalAction, Metrics, ReconcileOutcome},
@@ -208,6 +209,8 @@ fn reason_for(err: &Error) -> Reason {
         Error::Conflict { .. } => Reason::Conflict,
         Error::DeleteOptionsRequired => Reason::DeleteOptionsRequired,
         Error::JobPending(_) => Reason::JobPending,
+        Error::ObserveOnly => Reason::ObserveOnly,
+        Error::Hook { .. } => Reason::HookFailed,
         Error::Api(truenas_api::Error::ApiVersionUnsupported { .. }) => {
             Reason::ApiVersionUnsupported
         }
@@ -342,12 +345,41 @@ pub fn at_provider<K: Kind>(mut observed: Value) -> Value {
     observed
 }
 
+/// An observe-only kind with a policy that allows a write: refused before anything is read, so
+/// a CRD edited past the schema's `enum` still cannot make the operator write.
+pub fn observe_only_check<K: Kind>(policies: &ManagementPolicies) -> Result<(), Error> {
+    if K::OBSERVE_ONLY
+        && (policies.allows(ManagementPolicy::Create)
+            || policies.allows(ManagementPolicy::Update)
+            || policies.allows(ManagementPolicy::Delete))
+    {
+        return Err(Error::ObserveOnly);
+    }
+    Ok(())
+}
+
+/// The update, then every `after_update` hook in order. A failed update runs no hook; a failed
+/// hook is [`Error::Hook`], the update already applied.
+pub async fn update_with_hooks<K: External>(
+    cx: &ExternalContext,
+    external: &str,
+    body: Value,
+) -> Result<Value, Error> {
+    let updated = K::update(cx, external, body).await?;
+    for hook in K::AFTER_UPDATE {
+        info!(hook = %hook, "running hook after update");
+        hooks::run(cx, *hook).await?;
+    }
+    Ok(updated)
+}
+
 async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result<Action, Error> {
     let ctx = &cc.ctx;
     let namespace = obj.namespace().unwrap_or_default();
     let name = obj.name_any();
     let policies = obj.management_policies();
     let supports_create = K::METHODS.create.is_some();
+    observe_only_check::<K>(policies)?;
 
     if matches!(K::IDENTITY, Identity::Singleton)
         && let Some(other) = conflict(cc.store.state(), obj)
@@ -569,7 +601,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result
             });
         }
         Step::Update { id, drift } => {
-            let updated = K::update(&cx, &id, update_body(&desired, &drift)).await?;
+            let updated = update_with_hooks::<K>(&cx, &id, update_body(&desired, &drift)).await?;
             info!(external = %id, fields = ?drift, "updated");
             ctx.metrics
                 .external_action(K::kind(&()), ExternalAction::Update);
@@ -699,7 +731,9 @@ fn waiting_on(err: &Error) -> Option<Condition> {
         | Error::Finalizer(_)
         | Error::DeleteOptionsRequired
         | Error::Conflict { .. }
-        | Error::JobPending(_) => None,
+        | Error::JobPending(_)
+        | Error::ObserveOnly
+        | Error::Hook { .. } => None,
     }
 }
 
@@ -1048,7 +1082,7 @@ mod tests {
     use super::*;
     use crate::{
         crd::{AppliedSecret, DeletionPolicy, ManagementPolicies, ManagementPolicy},
-        kinds::{SshSettings, User},
+        kinds::{SshSettings, StaticRoute, User},
     };
 
     fn all() -> ManagementPolicies {
@@ -1134,6 +1168,24 @@ mod tests {
             vec!["/encryption_options/passphrase".to_string()]
         );
         assert!(unsendable_secrets::<Dataset>(&desired, &v2, &v2).is_empty());
+    }
+
+    #[test]
+    fn observe_only_kind_refuses_writes() {
+        assert!(matches!(
+            observe_only_check::<StaticRoute>(&all()),
+            Err(Error::ObserveOnly)
+        ));
+        assert!(
+            observe_only_check::<StaticRoute>(&ManagementPolicies(vec![ManagementPolicy::Update]))
+                .is_err()
+        );
+        assert!(
+            observe_only_check::<StaticRoute>(&ManagementPolicies(vec![ManagementPolicy::Observe]))
+                .is_ok()
+        );
+        assert!(observe_only_check::<StaticRoute>(&ManagementPolicies(vec![])).is_ok());
+        assert!(observe_only_check::<User>(&all()).is_ok());
     }
 
     #[test]
