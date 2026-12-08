@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-test truenasctl against a real box: the handshake, a read, the job table, and one
 # dataset created and removed under <pool>/k8s-test. Nothing outside that dataset is touched.
+# The operator's own live suite (`cargo test -p truenas-operator --test live`) reads the same
+# variables and exercises every implemented kind; run it after this passes.
 #
 # Set in the shell before running (the script never reads a key from a flag):
 #   TRUENAS_URL           https://nas.example.test

@@ -38,3 +38,31 @@ one version.
   role and reachability failures.
 - `truenas-mock`, a WebSocket server speaking the box's protocol for the test suite, and
   `scripts/live-smoke.sh` for a hand-run check against a real box.
+- `truenas-operator`: `ProviderConfig` (URL, username, API key Secret, TLS options; status
+  carries the box's version, hostname and `Ready`) and the first fourteen kinds, generated at
+  build time from `kinds.toml` and the API dump: `Dataset`, `SnapshotTask`, `ReplicationTask`,
+  `SmbShare`, `NfsShare`, `SmbSettings`, `NfsSettings`, `User`, `Group`, `CronTask`,
+  `SshSettings`, `SystemService`, `VirtualMachine`, `VmDevice`. Each CRD's `forProvider` schema
+  is the API's own create body, so the API server rejects a wrong field.
+- Crossplane's managed-resource conventions: `managementPolicies` (`Observe` adopts an existing
+  object by its identifying fields and reports drift), `deletionPolicy` (`Orphan` by default;
+  `Delete` needs the Delete policy, and `spec.deleteOptions` on a data-bearing kind), the
+  `external-name`, `paused` and `poll-interval` annotations, `Ready`/`Synced`/`UpToDate`
+  conditions, `status.atProvider` with secrets redacted.
+- `…Ref` fields resolve to the referenced resource's external name (`datasetRef`, `groupRefs`,
+  `pathRef`, `vmRef`, `parentRef`); `…SecretRef` fields read a Secret and are re-sent once when
+  its `resourceVersion` changes, recorded in `status.appliedSecrets`.
+- Field-by-field comparison that understands ZFS properties (`INHERIT`, parsed values), unordered
+  lists and sizes; updates send only the fields that differ; a create job's id is recorded on
+  the resource before it is awaited and resumed after a restart; a lost create reports
+  `CreateIncomplete` rather than creating twice; two singletons on one `ProviderConfig` report
+  `Conflict`.
+- Metrics under `truenas_operator_` (reconciles, duration, errors by reason, external actions,
+  per-resource last reconcile, provider readiness and version, stream errors) beside the
+  client's; `/healthz` and `/readyz`; graceful shutdown.
+- The Helm chart (`charts/truenas-operator`): CRDs as templates, Deployment, RBAC over the eight
+  API groups with `view`/`edit` aggregation, optional ServiceMonitor; the distroless image; the
+  publish workflow (image on every push to master, signed chart and binaries on a release tag).
+- `docs/operator.md`, `docs/roles.md` (generated: the API key roles each kind needs) and
+  `docs/metrics.md`; the live suite (`tests/live.rs`) and the cluster e2e (`tests/e2e.rs`), both
+  gated on the environment.

@@ -55,6 +55,8 @@ jobs:
       - run: python3 -I scripts/tests/coverage_test.py
       - name: docs/coverage.md matches kinds.toml and the dump
         run: python3 -I scripts/coverage.py crates/truenas-api/specs/v25.10.5.json crates/truenas-operator/kinds.toml --check
+      - name: docs/roles.md matches kinds.toml and the dump
+        run: python3 -I scripts/roles.py crates/truenas-api/specs/v25.10.5.json crates/truenas-operator/kinds.toml --check
 
   udeps:
     runs-on: ubuntu-latest

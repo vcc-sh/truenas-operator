@@ -429,7 +429,7 @@ config   = "smb.config"
 update   = "smb.update"
 entry    = "SMBEntry"
 unordered = ["bindip"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NfsSettings"
@@ -442,7 +442,7 @@ config   = "nfs.config"
 update   = "nfs.update"
 entry    = "NFSEntry"
 unordered = ["bindip"]
-status   = "implemented"
+status   = "verified"
 
 # --- accounts ----------------------------------------------------------------------
 
@@ -464,7 +464,7 @@ ignore    = ["group_create", "home_create", "home_mode", "random_password"]
 compare   = { group = "id-of" }
 match_by  = ["username"]
 delete_options = "UserDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Group"
@@ -481,7 +481,7 @@ refs      = { users = "User" }
 unordered = ["users"]
 match_by  = ["name"]
 delete_options = "GroupDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Privilege"
@@ -548,7 +548,7 @@ update   = "cronjob.update"
 delete   = "cronjob.delete"
 entry    = "CronJobEntry"
 match_by = ["description"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "InitShutdownScript"
@@ -635,7 +635,7 @@ config   = "ssh.config"
 update   = "ssh.update"
 entry    = "SSHEntry"
 unordered = ["bindiface", "password_login_groups", "weak_ciphers"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "MailSettings"
@@ -768,7 +768,7 @@ service  = "service"
 identity = { kind = "custom" }
 update   = "service.update"
 entry    = "ServiceEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "TrueNasConnectSettings"
@@ -1064,7 +1064,7 @@ entry    = "VMEntry"
 data_bearing = true
 match_by = ["name"]
 delete_options = "VMDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "VmDevice"
@@ -1080,7 +1080,7 @@ entry    = "VMDeviceEntry"
 refs    = { vm = "VirtualMachine" }
 secrets = ["attributes.password"]
 delete_options = "VMDeviceDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "VmwareSnapshot"
