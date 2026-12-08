@@ -30,3 +30,9 @@ fn query_result_accepts_a_list_of_entries() {
     let r: <op::pool::Query as Operation>::Result = serde_json::from_value(json!([])).unwrap();
     assert_eq!(serde_json::to_value(r).unwrap(), json!([]));
 }
+
+#[test]
+fn api_version_is_the_pinned_path() {
+    assert_eq!(truenas_api::API_VERSION, "v25.10.5");
+    assert_eq!(truenas_api::api_path(), "/api/v25.10.5");
+}

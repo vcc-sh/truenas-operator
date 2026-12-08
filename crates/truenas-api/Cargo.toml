@@ -19,7 +19,16 @@ expunge              = { version = "0.3", features = ["zeroize"] }
 regress              = "0.12"
 serde.workspace      = true
 serde_json.workspace = true
+strum.workspace      = true
+thiserror.workspace  = true
+uuid.workspace       = true
 zeroize              = "1"
+
+[dev-dependencies]
+futures.workspace           = true
+tokio                       = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio-tungstenite.workspace = true
+truenas-mock                = { path = "../truenas-mock" }
 
 [build-dependencies]
 heck         = "0.5"

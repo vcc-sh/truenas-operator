@@ -17,5 +17,15 @@ pub mod op {
     include!(concat!(env!("OUT_DIR"), "/op.rs"));
 }
 
+pub mod job;
 pub mod operation;
+pub mod protocol;
 pub mod secret;
+
+include!(concat!(env!("OUT_DIR"), "/version.rs"));
+
+/// The WebSocket path of the pinned API version, `/api/v25.10.5`. A box serves its own version
+/// and the earlier ones it still carries; one that lacks this path refuses the upgrade.
+pub fn api_path() -> String {
+    format!("/api/{API_VERSION}")
+}

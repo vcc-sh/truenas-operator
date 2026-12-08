@@ -50,6 +50,17 @@ fn main() {
         println!("cargo:rustc-cfg=truenas_api_fixture");
     }
     let text = fs::read_to_string(&spec).unwrap_or_else(|e| panic!("read {spec}: {e}"));
+    // The version is the spec file's stem (`specs/v25.10.5.json` → `v25.10.5`); a fixture build
+    // names itself so nothing mistakes it for a real pin.
+    let api_version = if spec == DEFAULT_SPEC {
+        Path::new(&spec)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_else(|| panic!("{spec}: file name is not a version"))
+            .to_string()
+    } else {
+        "v0.0.0-fixture".to_string()
+    };
     let doc: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {spec}: {e}"));
     let version = doc["version"].as_str().unwrap_or("unknown").to_string();
     let methods = doc["methods"]
@@ -71,17 +82,29 @@ fn main() {
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
     let out = Path::new(&out_dir);
-    fs::write(out.join("types.rs"), types_src).expect("write types.rs");
-    fs::write(out.join("op.rs"), op_src).expect("write op.rs");
+    write(&out.join("types.rs"), &types_src);
+    write(&out.join("op.rs"), &op_src);
+    write(
+        &out.join("version.rs"),
+        &format!(
+            "/// The API version this crate was generated for, as the WebSocket path names it.\n\
+             pub const API_VERSION: &str = {api_version:?};\n"
+        ),
+    );
 
     let report = report(&version, &ops, &defs, &fallbacks);
-    fs::write(out.join("generated-report.md"), &report).expect("write generated-report.md");
+    write(&out.join("generated-report.md"), &report);
     // Also committed next to the source so a change in what the generator produces shows in
     // review. Only for the vendored dump (a fixture build must not overwrite it); read-only
     // checkouts (a registry build) just skip it.
     if spec == DEFAULT_SPEC && fs::write("GENERATED.md", &report).is_err() {
         println!("cargo:warning=could not write GENERATED.md (read-only source?)");
     }
+}
+
+/// Write a generated file, naming it in the failure (a full disk or a read-only `OUT_DIR`).
+fn write(path: &Path, contents: &str) {
+    fs::write(path, contents).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
 // --- definitions -------------------------------------------------------------------------
@@ -394,7 +417,10 @@ struct Op {
 
 impl Op {
     fn from_dump(m: &Value, defs: &mut Defs, secrets: &Secrets) -> Op {
-        let method = m["name"].as_str().expect("method name").to_string();
+        let method = m["name"]
+            .as_str()
+            .unwrap_or_else(|| panic!("dump: a method without a name: {m}"))
+            .to_string();
         let (service, last) = method.rsplit_once('.').unwrap_or(("", &method));
         let pascal = method.to_pascal_case();
         let mut accepts = m["schemas"]["accepts"].clone();
@@ -635,7 +661,9 @@ fn named_type(
         ..
     } = e
     {
-        return Some(name.clone());
+        // A name already replaced by `Value` and still failing would loop forever; let the
+        // isolation pass (and its assertion) take over instead.
+        return (!already.contains_key(name)).then(|| name.clone());
     }
     // Other variants carry the name only in their message; take the longest definition name
     // that appears in it and is not already a fallback.
