@@ -8,9 +8,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|
 | Services in the dump | 117 |
 | Kinds | 82 |
-| planned | 82 |
+| planned | 68 |
 | implemented | 0 |
-| verified | 0 |
+| verified | 14 |
 
 ## `storage.truenas.vcc.sh`
 
@@ -21,11 +21,11 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `cloudsync.credentials` | collection | `CloudCredential` | call |  | planned |
 | `disk` | collection | `Disk` | call |  | planned |
 | `keychaincredential` | collection | `KeychainCredential` | call |  | planned |
-| `pool.dataset` | collection | `Dataset` | call | data-bearing | planned |
+| `pool.dataset` | collection | `Dataset` | call | data-bearing | verified |
 | `pool.scrub` | collection | `ScrubTask` | call |  | planned |
 | `pool.snapshot` | collection | `Snapshot` | call | data-bearing | planned |
-| `pool.snapshottask` | collection | `SnapshotTask` | call |  | planned |
-| `replication` | collection | `ReplicationTask` | call |  | planned |
+| `pool.snapshottask` | collection | `SnapshotTask` | call |  | verified |
+| `replication` | collection | `ReplicationTask` | call |  | verified |
 | `replication.config` | singleton | `ReplicationSettings` | call |  | planned |
 | `rsynctask` | collection | `RsyncTask` | call |  | planned |
 
@@ -42,7 +42,7 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `iscsi.portal` | collection | `IscsiPortal` | call |  | planned |
 | `iscsi.target` | collection | `IscsiTarget` | call |  | planned |
 | `iscsi.targetextent` | collection | `IscsiTargetExtent` | call |  | planned |
-| `nfs` | singleton | `NfsSettings` | call |  | planned |
+| `nfs` | singleton | `NfsSettings` | call |  | verified |
 | `nvmet.global` | singleton | `NvmetGlobalSettings` | call |  | planned |
 | `nvmet.host` | collection | `NvmetHost` | call |  | planned |
 | `nvmet.host_subsys` | collection | `NvmetHostSubsystem` | call |  | planned |
@@ -50,9 +50,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `nvmet.port` | collection | `NvmetPort` | call |  | planned |
 | `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | planned |
 | `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | planned |
-| `sharing.nfs` | collection | `NfsShare` | call |  | planned |
-| `sharing.smb` | collection | `SmbShare` | call |  | planned |
-| `smb` | singleton | `SmbSettings` | call |  | planned |
+| `sharing.nfs` | collection | `NfsShare` | call |  | verified |
+| `sharing.smb` | collection | `SmbShare` | call |  | verified |
+| `smb` | singleton | `SmbSettings` | call |  | verified |
 
 ## `accounts.truenas.vcc.sh`
 
@@ -61,9 +61,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `api_key` | collection | `ApiKey` | call |  | planned |
 | `auth.twofactor` | singleton | `TwoFactorSettings` | call |  | planned |
 | `filesystem.acltemplate` | collection | `AclTemplate` | call |  | planned |
-| `group` | collection | `Group` | call |  | planned |
+| `group` | collection | `Group` | call |  | verified |
 | `privilege` | collection | `Privilege` | call |  | planned |
-| `user` | collection | `User` | call |  | planned |
+| `user` | collection | `User` | call |  | verified |
 
 ## `system.truenas.vcc.sh`
 
@@ -75,7 +75,7 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `audit` | singleton | `AuditSettings` | call |  | planned |
 | `catalog` | singleton | `CatalogSettings` | call |  | planned |
 | `certificate` | collection | `Certificate` | job |  | planned |
-| `cronjob` | collection | `CronTask` | call |  | planned |
+| `cronjob` | collection | `CronTask` | call |  | verified |
 | `directoryservices` | singleton | `DirectoryServicesSettings` | job |  | planned |
 | `failover` | singleton | `FailoverSettings` | call |  | planned |
 | `initshutdownscript` | collection | `InitShutdownScript` | call |  | planned |
@@ -89,9 +89,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `pool.resilver` | singleton | `ResilverSettings` | call |  | planned |
 | `reporting` | singleton | `ReportingSettings` | call |  | planned |
 | `reporting.exporters` | collection | `ReportingExporter` | call |  | planned |
-| `service` | collection | `SystemService` | call |  | planned |
+| `service` | collection | `SystemService` | call |  | verified |
 | `snmp` | singleton | `SnmpSettings` | call |  | planned |
-| `ssh` | singleton | `SshSettings` | call |  | planned |
+| `ssh` | singleton | `SshSettings` | call |  | verified |
 | `support` | singleton | `SupportSettings` | call |  | planned |
 | `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | planned |
 | `system.general` | singleton | `SystemGeneralSettings` | call |  | planned |
@@ -117,8 +117,8 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `vm` | collection | `VirtualMachine` | call | data-bearing | planned |
-| `vm.device` | collection | `VmDevice` | call |  | planned |
+| `vm` | collection | `VirtualMachine` | call | data-bearing | verified |
+| `vm.device` | collection | `VmDevice` | call |  | verified |
 | `vmware` | collection | `VmwareSnapshot` | call |  | planned |
 
 ## `apps.truenas.vcc.sh`

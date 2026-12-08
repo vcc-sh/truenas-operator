@@ -1,0 +1,329 @@
+//! The generic `External` and `SystemService` against the mock box.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use truenas_api::{Client, Credentials, Endpoint, ReconnectConfig, job::JobId, secret::Secret};
+use truenas_mock::{MockBox, Reply, TEST_KEY, job_item};
+use truenas_operator::{
+    Error,
+    external::{Deletion, External, ExternalContext, JobBracket, NoBracket, call},
+    kind::Method,
+    kinds::{Dataset, Group, SnapshotTask, SshSettings, SystemService, User},
+};
+
+async fn context(m: &MockBox) -> ExternalContext {
+    let client = Client::builder(
+        Endpoint::parse(&m.url()).unwrap(),
+        Credentials {
+            username: "admin".into(),
+            api_key: Secret::new(TEST_KEY),
+        },
+    )
+    .call_timeout(Duration::from_millis(500))
+    .reconnect(ReconnectConfig {
+        initial: Duration::from_millis(50),
+        max: Duration::from_millis(200),
+        give_up_after: None,
+    })
+    .connect()
+    .await
+    .unwrap();
+    ExternalContext {
+        client,
+        job_timeout: Duration::from_secs(2),
+    }
+}
+
+fn params(m: &MockBox, method: &str) -> Vec<Vec<Value>> {
+    m.received_for(method)
+        .into_iter()
+        .map(|r| r.params)
+        .collect()
+}
+
+#[tokio::test]
+async fn observe_queries_by_identity_and_returns_the_first_entry() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.query", |p| {
+        if p[0] == json!([["id", "=", "tank/media"]]) {
+            Reply::ok(json!([{"id": "tank/media", "name": "tank/media", "type": "FILESYSTEM"}]))
+        } else {
+            Reply::ok(json!([]))
+        }
+    });
+    let cx = context(&m).await;
+    let found = Dataset::observe(&cx, "tank/media").await.unwrap().unwrap();
+    assert_eq!(found["type"], "FILESYSTEM");
+    assert_eq!(
+        Dataset::external_name_of(&found).as_deref(),
+        Some("tank/media")
+    );
+    assert!(Dataset::observe(&cx, "tank/other").await.unwrap().is_none());
+    assert_eq!(
+        params(&m, "pool.dataset.query")[0],
+        vec![
+            json!([["id", "=", "tank/media"]]),
+            json!({"extra": {"retrieve_children": false}})
+        ],
+        "a dataset is queried without its child tree, which would otherwise land in status"
+    );
+}
+
+#[tokio::test]
+async fn find_queries_a_dataset_without_its_children() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.query", |_| Reply::ok(json!([])));
+    let cx = context(&m).await;
+    assert!(
+        Dataset::find(&cx, &json!({"name": "tank/media"}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        params(&m, "pool.dataset.query")[0][1],
+        json!({"extra": {"retrieve_children": false}})
+    );
+}
+
+#[tokio::test]
+async fn an_integer_identity_is_sent_as_a_number() {
+    let m = MockBox::start().await;
+    m.on("user.query", |_| {
+        Reply::ok(json!([{"id": 41, "username": "s"}]))
+    });
+    let cx = context(&m).await;
+    let found = User::observe(&cx, "41").await.unwrap().unwrap();
+    assert_eq!(User::external_name_of(&found).as_deref(), Some("41"));
+    assert_eq!(params(&m, "user.query")[0][0], json!([["id", "=", 41]]));
+    let err = User::observe(&cx, "x").await.unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err}");
+    assert_eq!(params(&m, "user.query").len(), 1);
+}
+
+#[tokio::test]
+async fn create_returning_an_id_is_followed_by_an_observe() {
+    let m = MockBox::start().await;
+    m.on("group.create", |_| Reply::ok(json!(7)));
+    m.on("group.query", |p| {
+        assert_eq!(p[0], json!([["id", "=", 7]]));
+        Reply::ok(json!([{"id": 7, "name": "media", "gid": 3000}]))
+    });
+    let cx = context(&m).await;
+    let created = Group::create(&cx, json!({"name": "media"}), &mut NoBracket)
+        .await
+        .unwrap();
+    assert_eq!(created["gid"], 3000);
+    assert_eq!(
+        params(&m, "group.create")[0],
+        vec![json!({"name": "media"})]
+    );
+    assert_eq!(params(&m, "group.query").len(), 1);
+}
+
+#[tokio::test]
+async fn an_entry_result_is_not_reobserved() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.create", |_| {
+        Reply::ok(json!({"id": "tank/x", "name": "tank/x"}))
+    });
+    m.on("pool.dataset.update", |p| {
+        Reply::ok(json!({"id": p[0], "comments": p[1]["comments"]}))
+    });
+    let cx = context(&m).await;
+    let created = Dataset::create(&cx, json!({"name": "tank/x"}), &mut NoBracket)
+        .await
+        .unwrap();
+    assert_eq!(created["id"], "tank/x");
+    let updated = Dataset::update(&cx, "tank/x", json!({"comments": "hi"}))
+        .await
+        .unwrap();
+    assert_eq!(updated["comments"], "hi");
+    assert_eq!(
+        params(&m, "pool.dataset.update")[0],
+        vec![json!("tank/x"), json!({"comments": "hi"})]
+    );
+    assert!(params(&m, "pool.dataset.query").is_empty());
+}
+
+#[tokio::test]
+async fn a_singleton_observes_with_config_and_updates_without_an_id() {
+    let m = MockBox::start().await;
+    m.on("ssh.config", |_| Reply::ok(json!({"id": 1, "tcpport": 22})));
+    m.on("ssh.update", |p| {
+        Reply::ok(json!({"id": 1, "tcpport": p[0]["tcpport"]}))
+    });
+    let cx = context(&m).await;
+    let got = SshSettings::observe(&cx, "ssh").await.unwrap().unwrap();
+    assert_eq!(got["tcpport"], 22);
+    assert_eq!(params(&m, "ssh.config")[0], Vec::<Value>::new());
+    let updated = SshSettings::update(&cx, "ssh", json!({"tcpport": 2222}))
+        .await
+        .unwrap();
+    assert_eq!(updated["tcpport"], 2222);
+    assert_eq!(params(&m, "ssh.update")[0], vec![json!({"tcpport": 2222})]);
+    assert!(SshSettings::external_name_of(&got).is_none());
+}
+
+struct Recorder(Arc<Mutex<Vec<(JobId, bool)>>>);
+
+impl JobBracket for Recorder {
+    async fn record(&mut self, id: JobId) -> Result<(), Error> {
+        self.0.lock().unwrap().push((id, true));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_job_method_records_the_id_before_waiting() {
+    let m = MockBox::start().await;
+    m.on("fake.job", |_| Reply::ok(json!(99)));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_by_jobs = seen.clone();
+    m.on("core.get_jobs", move |_| {
+        assert!(
+            !seen_by_jobs.lock().unwrap().is_empty(),
+            "the job id must be recorded before it is awaited"
+        );
+        Reply::ok(json!([job_item(
+            99,
+            "SUCCESS",
+            json!({"id": "tank/x"}),
+            None
+        )]))
+    });
+    let cx = context(&m).await;
+    let method = Method {
+        name: "fake.job",
+        job: true,
+    };
+    let mut bracket = Recorder(seen.clone());
+    let result = call(&cx, &method, vec![json!({})], &mut bracket)
+        .await
+        .unwrap();
+    assert_eq!(result, json!({"id": "tank/x"}));
+    assert_eq!(seen.lock().unwrap().as_slice(), &[(JobId(99), true)]);
+}
+
+#[tokio::test]
+async fn delete_passes_options_verbatim_and_maps_absence() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.delete", |p| {
+        if p[0] == "tank/gone" {
+            Reply::errname("ENOENT", "Dataset tank/gone does not exist")
+        } else if p[0] == "tank/null" {
+            Reply::ok(Value::Null)
+        } else {
+            Reply::ok(json!(true))
+        }
+    });
+    let cx = context(&m).await;
+    assert_eq!(
+        Dataset::delete(&cx, "tank/x", Some(json!({"recursive": true})))
+            .await
+            .unwrap(),
+        Deletion::Deleted
+    );
+    assert_eq!(
+        params(&m, "pool.dataset.delete")[0],
+        vec![json!("tank/x"), json!({"recursive": true})]
+    );
+    assert_eq!(
+        Dataset::delete(&cx, "tank/gone", None).await.unwrap(),
+        Deletion::AlreadyGone
+    );
+    assert_eq!(
+        params(&m, "pool.dataset.delete")[1],
+        vec![json!("tank/gone")]
+    );
+    assert_eq!(
+        Dataset::delete(&cx, "tank/null", None).await.unwrap(),
+        Deletion::AlreadyGone
+    );
+}
+
+#[tokio::test]
+async fn a_role_refusal_is_reported_as_such() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.delete", |_| {
+        Reply::errname("EPERM", "not allowed")
+    });
+    let cx = context(&m).await;
+    let err = Dataset::delete(&cx, "tank/x", None).await.unwrap_err();
+    assert!(
+        matches!(&err, Error::Role { method } if method == "pool.dataset.delete"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn system_service_starts_when_running_is_wanted() {
+    let m = MockBox::start().await;
+    let started = Arc::new(Mutex::new(false));
+    let flag = started.clone();
+    m.on("service.query", move |_| {
+        let state = if *flag.lock().unwrap() {
+            "RUNNING"
+        } else {
+            "STOPPED"
+        };
+        Reply::ok(json!([{"id": 11, "service": "ssh", "enable": true, "state": state, "pids": []}]))
+    });
+    let flag = started.clone();
+    m.on("service.start", move |_| {
+        *flag.lock().unwrap() = true;
+        Reply::ok(json!(true))
+    });
+    let cx = context(&m).await;
+    let observed = SystemService::observe(&cx, "ssh").await.unwrap().unwrap();
+    let desired = json!({"service": "ssh", "enable": true, "running": true});
+    let drift = SystemService::drift(&desired, &observed);
+    assert_eq!(drift, ["/running"]);
+    let body = truenas_operator::compare::update_body(&desired, &drift);
+    let after = SystemService::update(&cx, "ssh", body).await.unwrap();
+    assert_eq!(after["state"], "RUNNING");
+    assert_eq!(
+        params(&m, "service.start"),
+        vec![vec![json!("ssh"), json!({"silent": false})]]
+    );
+    assert!(params(&m, "service.update").is_empty());
+    assert!(params(&m, "service.stop").is_empty());
+    assert!(SystemService::drift(&desired, &after).is_empty());
+}
+
+#[tokio::test]
+async fn find_matches_every_match_by_field() {
+    let m = MockBox::start().await;
+    m.on("pool.snapshottask.query", |p| {
+        assert_eq!(
+            p[0],
+            json!([
+                ["dataset", "=", "tank/media"],
+                ["naming_schema", "=", "auto-%Y%m%d"]
+            ])
+        );
+        Reply::ok(json!([{"id": 3, "dataset": "tank/media", "naming_schema": "auto-%Y%m%d"}]))
+    });
+    let cx = context(&m).await;
+    let found = SnapshotTask::find(
+        &cx,
+        &json!({"dataset": "tank/media", "naming_schema": "auto-%Y%m%d", "enabled": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        SnapshotTask::external_name_of(&found.unwrap()).as_deref(),
+        Some("3")
+    );
+    assert!(
+        SnapshotTask::find(&cx, &json!({"dataset": "tank/media"}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(params(&m, "pool.snapshottask.query").len(), 1);
+}

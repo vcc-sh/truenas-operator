@@ -1,0 +1,231 @@
+# What leaves the repository: the image on every push to master (tagged with the short commit
+# sha and `latest`) and, on a release tag vX.Y.Z, the image as vX.Y.Z, the chart on GHCR as an
+# OCI artifact, the binaries for both architectures and a GitHub Release carrying them plus an
+# install.yaml for a chart-less install.
+#
+# The binaries are cross-compiled with cargo-zigbuild for musl, fully static, so the runtime
+# image is distroless/static (no libc, no OpenSSL, no gcc runtime: nothing for a scanner to
+# flag) and the release tarballs run on any Linux. Each architecture's image is built on the
+# host runner from the matching binaries and the two are joined into one manifest list.
+name: Publish
+
+on:
+  push:
+    branches: [master]
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  IMAGE: ghcr.io/${{ github.repository }}
+  CHART_REGISTRY: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - triple: x86_64-unknown-linux-musl
+          - triple: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v5
+      # A release tag must name the version the workspace and the chart carry.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: scripts/check-release.sh "${GITHUB_REF_NAME}"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.triple }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.23.4
+      - run: cargo zigbuild --release --locked --target ${{ matrix.triple }} -p truenas-operator -p truenasctl
+      - run: file target/${{ matrix.triple }}/release/truenas-operator | grep -q 'statically linked'
+      - run: |
+          mkdir -p dist/${{ matrix.triple }}
+          cp target/${{ matrix.triple }}/release/truenas-operator target/${{ matrix.triple }}/release/truenasctl dist/${{ matrix.triple }}/
+          ls -l dist/${{ matrix.triple }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.triple }}
+          path: dist/${{ matrix.triple }}
+          if-no-files-found: error
+
+  image:
+    needs: [binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            triple: x86_64-unknown-linux-musl
+          - arch: arm64
+            triple: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v5
+      # The Dockerfile copies `dist/<bin>`, so stage this architecture's binaries there.
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.triple }}
+          path: dist
+      - run: chmod +x dist/*
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          # No provenance or SBOM attestations: they show up in the manifest list as
+          # `unknown/unknown` platforms and confuse anyone inspecting the tag.
+          provenance: false
+          sbom: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - run: |
+          mkdir -p /tmp/digests
+          echo -n "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+
+  manifest:
+    needs: [image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        env:
+          DOCKER_METADATA_SHORT_SHA_LENGTH: 8
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=,format=short,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+      - run: |
+          set -eu
+          tags=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | sed 's/^/-t /' | tr '\n' ' ')
+          digests=$(for f in /tmp/digests/*; do printf '%s@%s ' "$IMAGE" "$(cat "$f")"; done)
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $tags $digests
+          docker buildx imagetools inspect "$IMAGE:$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -1 | cut -d: -f2)"
+
+  chart:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # keyless cosign: the workflow's OIDC identity signs the chart
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - uses: sigstore/cosign-installer@v3
+      # Artifact Hub reads a chart version's changelog from the artifacthub.io/changes annotation,
+      # generated here from this release's CHANGELOG.md section so the file stays the one source.
+      - run: pip install pyyaml
+      - run: scripts/chart-changes.py "${GITHUB_REF_NAME#v}"
+      - run: helm package charts/truenas-operator -d dist/
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - id: push
+        run: |
+          helm push dist/truenas-operator-*.tgz "$CHART_REGISTRY" 2>&1 | tee push.log
+          echo "digest=$(sed -n 's/^Digest: //p' push.log)" >> "$GITHUB_OUTPUT"
+      # Sigstore keyless signature on the chart's OCI digest; Artifact Hub shows it as "signed"
+      # and `cosign verify` checks it against this repository's workflow identity. cosign reads
+      # Docker's credential store, not Helm's, so it needs its own login to push the signature.
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/charts/truenas-operator@${{ steps.push.outputs.digest }}"
+      # Artifact Hub reads repository metadata from a sibling OCI artifact tagged artifacthub.io.
+      - uses: oras-project/setup-oras@v1
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: >-
+          oras push "ghcr.io/${{ github.repository_owner }}/charts/truenas-operator:artifacthub.io"
+          --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml
+          charts/truenas-operator/artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+      # A chart-less install: the Namespace plus everything the chart renders with its defaults
+      # (CRDs included, image pinned to this release).
+      - run: |
+          {
+            printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: truenas-system\n---\n'
+            helm template truenas-operator charts/truenas-operator --namespace truenas-system
+          } > dist/install.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chart
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [binaries, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: chart
+          path: release
+      - run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          for dir in dist/dist-*; do
+            triple="${dir#dist/dist-}"
+            for bin in truenas-operator truenasctl; do
+              chmod +x "$dir/$bin"
+              tar -C "$dir" -czf "release/$bin-$version-$triple.tar.gz" "$bin"
+            done
+          done
+          (cd release && sha256sum -- * > SHA256SUMS)
+          ls -l release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Image: \`$IMAGE:$GITHUB_REF_NAME\` (linux/amd64, linux/arm64). Chart: \`helm install truenas-operator $CHART_REGISTRY/truenas-operator --version ${GITHUB_REF_NAME#v}\`. Or \`kubectl apply -f install.yaml\`."

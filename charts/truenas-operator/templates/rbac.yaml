@@ -1,0 +1,30 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "truenas-operator.fullname" . }}
+  labels:
+    {{- include "truenas-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [truenas.vcc.sh, storage.truenas.vcc.sh, sharing.truenas.vcc.sh, accounts.truenas.vcc.sh, system.truenas.vcc.sh, network.truenas.vcc.sh, virt.truenas.vcc.sh, apps.truenas.vcc.sh]
+    resources: ["*"]
+    verbs: [get, list, watch, patch, update]
+  # API keys referenced by ProviderConfigs and passphrases referenced by `…SecretRef` fields: the
+  # operator reads only the Secrets a resource names, in that resource's namespace.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "truenas-operator.fullname" . }}
+  labels:
+    {{- include "truenas-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "truenas-operator.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "truenas-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}

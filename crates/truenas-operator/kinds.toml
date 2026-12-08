@@ -1,8 +1,13 @@
 # The resource surface: one entry per kind the operator manages, read with the API dump by
 # `scripts/coverage.py` (docs/coverage.md) and, from milestone 3, by the operator build.
 # Only what can be read off the dump is filled in while a kind is `planned`; the rest of the
-# vocabulary (refs, secrets, unordered, ignore, compare, delete_options, after_update)
-# arrives with its implementation. Groups become `<group>.truenas.vcc.sh`.
+# vocabulary arrives with its implementation: `refs` (API field -> kind, or `{ kind, format }`;
+# `parent` prefixes `name` with the parent's external name), `secrets` (dotted body fields that
+# come from a `…SecretRef`), `unordered` (lists the box stores as sets), `ignore` (body fields
+# the entry never shows), `compare` (`zfs-property`, `id-of`, `normalized:path|casefold|size`,
+# `custom`; ZFS properties are inferred), `match_by` (entry fields that identify an adopted
+# object) and `delete_options` (the delete method's options model, as a pin). An identity of
+# `custom` keeps the kind out of the generator; its code is hand-written. Groups become `<group>.truenas.vcc.sh`.
 
 # --- storage -----------------------------------------------------------------------
 
@@ -18,7 +23,13 @@ update   = "pool.dataset.update"
 delete   = "pool.dataset.delete"
 entry    = "PoolDatasetEntry"
 data_bearing = true
-status   = "planned"
+refs     = { parent = "Dataset" }
+secrets  = ["encryption_options.passphrase", "encryption_options.key"]
+ignore   = ["create_ancestors", "inherit_encryption", "encryption", "encryption_options", "share_type"]
+match_by = ["name"]
+delete_options = "PoolDatasetDeleteOptions"
+query_extra = { retrieve_children = false }
+status   = "verified"
 
 [[kind]]
 kind     = "Snapshot"
@@ -45,7 +56,10 @@ create   = "pool.snapshottask.create"
 update   = "pool.snapshottask.update"
 delete   = "pool.snapshottask.delete"
 entry    = "PeriodicSnapshotTaskEntry"
-status   = "planned"
+refs     = { dataset = "Dataset" }
+match_by = ["dataset", "naming_schema"]
+delete_options = "PoolSnapshotTaskDeleteOptions"
+status   = "verified"
 
 [[kind]]
 kind     = "ScrubTask"
@@ -71,7 +85,11 @@ create   = "replication.create"
 update   = "replication.update"
 delete   = "replication.delete"
 entry    = "ReplicationEntry"
-status   = "planned"
+refs      = { source_datasets = "Dataset", target_dataset = "Dataset", periodic_snapshot_tasks = "SnapshotTask" }
+secrets   = ["encryption_key"]
+unordered = ["source_datasets", "periodic_snapshot_tasks"]
+match_by  = ["name"]
+status   = "verified"
 
 [[kind]]
 kind     = "ReplicationSettings"
@@ -174,7 +192,9 @@ create   = "sharing.smb.create"
 update   = "sharing.smb.update"
 delete   = "sharing.smb.delete"
 entry    = "SharingSMBEntry"
-status   = "planned"
+refs     = { path = { kind = "Dataset", format = "/mnt/{}" } }
+match_by = ["name"]
+status   = "verified"
 
 [[kind]]
 kind     = "NfsShare"
@@ -187,7 +207,10 @@ create   = "sharing.nfs.create"
 update   = "sharing.nfs.update"
 delete   = "sharing.nfs.delete"
 entry    = "SharingNFSEntry"
-status   = "planned"
+refs      = { path = { kind = "Dataset", format = "/mnt/{}" } }
+unordered = ["networks", "hosts", "aliases"]
+match_by  = ["path"]
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiTarget"
@@ -406,7 +429,8 @@ identity = { kind = "singleton" }
 config   = "smb.config"
 update   = "smb.update"
 entry    = "SMBEntry"
-status   = "planned"
+unordered = ["bindip"]
+status   = "verified"
 
 [[kind]]
 kind     = "NfsSettings"
@@ -418,7 +442,8 @@ identity = { kind = "singleton" }
 config   = "nfs.config"
 update   = "nfs.update"
 entry    = "NFSEntry"
-status   = "planned"
+unordered = ["bindip"]
+status   = "verified"
 
 # --- accounts ----------------------------------------------------------------------
 
@@ -433,7 +458,14 @@ create   = "user.create"
 update   = "user.update"
 delete   = "user.delete"
 entry    = "UserEntry"
-status   = "planned"
+refs      = { group = "Group", groups = "Group" }
+secrets   = ["password"]
+unordered = ["groups"]
+ignore    = ["group_create", "home_create", "home_mode", "random_password"]
+compare   = { group = "id-of" }
+match_by  = ["username"]
+delete_options = "UserDeleteOptions"
+status   = "verified"
 
 [[kind]]
 kind     = "Group"
@@ -446,7 +478,11 @@ create   = "group.create"
 update   = "group.update"
 delete   = "group.delete"
 entry    = "GroupEntry"
-status   = "planned"
+refs      = { users = "User" }
+unordered = ["users"]
+match_by  = ["name"]
+delete_options = "GroupDeleteOptions"
+status   = "verified"
 
 [[kind]]
 kind     = "Privilege"
@@ -512,7 +548,8 @@ create   = "cronjob.create"
 update   = "cronjob.update"
 delete   = "cronjob.delete"
 entry    = "CronJobEntry"
-status   = "planned"
+match_by = ["description"]
+status   = "verified"
 
 [[kind]]
 kind     = "InitShutdownScript"
@@ -598,7 +635,8 @@ identity = { kind = "singleton" }
 config   = "ssh.config"
 update   = "ssh.update"
 entry    = "SSHEntry"
-status   = "planned"
+unordered = ["bindiface", "password_login_groups", "weak_ciphers"]
+status   = "verified"
 
 [[kind]]
 kind     = "MailSettings"
@@ -728,10 +766,10 @@ group    = "system"
 plural   = "systemservices"
 short    = "tnsvc"
 service  = "service"
-identity = { field = "service", kind = "name" }
+identity = { kind = "custom" }
 update   = "service.update"
 entry    = "ServiceEntry"
-status   = "planned"
+status   = "verified"
 
 [[kind]]
 kind     = "TrueNasConnectSettings"
@@ -1025,7 +1063,9 @@ update   = "vm.update"
 delete   = "vm.delete"
 entry    = "VMEntry"
 data_bearing = true
-status   = "planned"
+match_by = ["name"]
+delete_options = "VMDeleteOptions"
+status   = "verified"
 
 [[kind]]
 kind     = "VmDevice"
@@ -1038,7 +1078,10 @@ create   = "vm.device.create"
 update   = "vm.device.update"
 delete   = "vm.device.delete"
 entry    = "VMDeviceEntry"
-status   = "planned"
+refs    = { vm = "VirtualMachine" }
+secrets = ["attributes.password"]
+delete_options = "VMDeviceDeleteOptions"
+status   = "verified"
 
 [[kind]]
 kind     = "VmwareSnapshot"

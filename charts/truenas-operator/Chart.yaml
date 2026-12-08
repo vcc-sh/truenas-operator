@@ -1,0 +1,24 @@
+apiVersion: v2
+name: truenas-operator
+description: Manage TrueNAS configuration as Kubernetes custom resources
+type: application
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/vcc-sh/truenas-operator
+sources:
+  - https://github.com/vcc-sh/truenas-operator
+keywords:
+  - truenas
+  - nas
+  - zfs
+  - operator
+  - gitops
+annotations:
+  artifacthub.io/category: storage
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/operator: "true"
+  artifacthub.io/links: |
+    - name: Source
+      url: https://github.com/vcc-sh/truenas-operator
+    - name: Operator guide
+      url: https://github.com/vcc-sh/truenas-operator/blob/master/docs/operator.md

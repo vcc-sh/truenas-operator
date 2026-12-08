@@ -4,8 +4,10 @@
 Usage: coverage.py SPEC KINDS [--output PATH] [--check]
 
 Every kind's methods must exist in the dump, its entry model must be what the service's query
-(or config) returns, and its identity field must be on that model; a violation is written to
-stderr and exits 1. The table has one section per API group (service, shape, kind, whether its
+(or config) returns, its identity field must be on that model (an identity of `custom` is
+hand-written and skips that check), and every field the implementation vocabulary names
+(`refs`, `secrets`, `ignore`, `unordered`, `compare`, `match_by`, `delete_options`) must exist
+on the body or entry it applies to; a violation is written to stderr and exits 1. The table has one section per API group (service, shape, kind, whether its
 writes are jobs, whether it holds data, status) and a final section listing every service no
 kind covers, so nothing is forgotten silently; `[[excluded]]` entries (service, why) name the
 services left out on purpose. `--check` exits 1 when the file on disk differs from what would be
@@ -22,6 +24,8 @@ GROUPS = ("storage", "sharing", "accounts", "system", "network", "virt", "apps")
 WRITES = ("create", "update", "delete", "config")
 REQUIRED = ("kind", "group", "plural", "short", "service", "identity", "entry", "status")
 STATUSES = ("planned", "implemented", "verified")
+IDENTITIES = ("name", "integer", "singleton", "custom")
+COMPARE_MODES = ("plain", "zfs-property", "id-of", "normalized:path", "normalized:casefold", "normalized:size", "custom")
 
 
 def services_of(dump: dict) -> dict[str, dict[str, dict]]:
@@ -46,6 +50,97 @@ def shape_of(methods: dict[str, dict]) -> str:
 
 def returned_defs(method: dict) -> dict:
     return method["schemas"]["returns"].get("$defs") or {}
+
+
+def resolved_properties(schema: dict, defs: dict, depth: int = 0) -> dict:
+    """The properties a schema can carry: its own plus those of every `$ref` and union member."""
+    if depth > 16:
+        return {}
+    if "$ref" in schema:
+        return resolved_properties(defs.get(schema["$ref"].rpartition("/")[2], {}), defs, depth + 1)
+    out: dict = {}
+    for key in ("anyOf", "oneOf", "allOf"):
+        for member in schema.get(key, []):
+            out.update(resolved_properties(member, defs, depth + 1))
+    out.update(schema.get("properties") or {})
+    return out
+
+
+def param(method: dict, index: int):
+    """The schema and `$defs` of the method's `index`-th positional parameter, or None."""
+    accepts = method["schemas"].get("accepts") or {}
+    props = list((accepts.get("properties") or {}).values())
+    if index >= len(props):
+        return None
+    return props[index], accepts.get("$defs") or {}
+
+
+def body_properties(kind: dict, methods: dict) -> dict:
+    """The fields of `forProvider`: the create body's (the update's for a singleton), plus the
+    update body's."""
+    out: dict = {}
+    for key in ("create", "update"):
+        name = kind.get(key)
+        if name is None:
+            continue
+        accepts = methods[name]["schemas"].get("accepts") or {}
+        count = len(accepts.get("properties") or {})
+        found = param(methods[name], count - 1) if count else None
+        if found:
+            schema, defs = found
+            # The create body's shape wins; the update adds only the fields it alone has.
+            for k, v in resolved_properties(schema, defs).items():
+                out.setdefault(k, (v, defs))
+    return out
+
+
+def has_dotted(field: str, body: dict) -> bool:
+    head, _, rest = field.partition(".")
+    if head not in body:
+        return False
+    if not rest:
+        return True
+    schema, defs = body[head]
+    nested = {k: (v, defs) for k, v in resolved_properties(schema, defs).items()}
+    return has_dotted(rest, nested)
+
+
+def validate_overlay(k: dict, kinds_by_name: dict, methods: dict, entry: dict) -> list[str]:
+    """The implementation vocabulary: every field it names must exist, every kind it names must
+    be in the overlay, and the delete options must be what the dump's delete takes."""
+    label = k["kind"]
+    errors = []
+    body = body_properties(k, methods)
+    for key in ("ignore", "unordered", "secrets"):
+        for field in k.get(key, []):
+            if not has_dotted(field, body):
+                errors.append(f"{label}: {key} names {field}, which is not a body field")
+    for field, mode in (k.get("compare") or {}).items():
+        if field not in body:
+            errors.append(f"{label}: compare names {field}, which is not a body field")
+        if mode not in COMPARE_MODES:
+            errors.append(f"{label}: compare mode {mode} for {field} is not one of {', '.join(COMPARE_MODES)}")
+    for field, ref in (k.get("refs") or {}).items():
+        target = ref if isinstance(ref, str) else ref.get("kind")
+        if target not in kinds_by_name:
+            errors.append(f"{label}: refs.{field} names {target}, which is not a kind in the overlay")
+        if field == "parent" and "parent" not in body:
+            if "name" not in body:
+                errors.append(f"{label}: a parent ref needs a `name` body field")
+        elif field not in body:
+            errors.append(f"{label}: refs names {field}, which is not a body field")
+    for field in k.get("match_by", []):
+        if field not in (entry.get("properties") or {}):
+            errors.append(f"{label}: match_by names {field}, which is not on {k['entry']}")
+    if "delete" in k:
+        found = param(methods[k["delete"]], 1)
+        model = found[0].get("$ref", "").rpartition("/")[2] if found else None
+        pinned = k.get("delete_options")
+        if pinned is not None and pinned != model:
+            errors.append(f"{label}: delete_options is {pinned} but {k['delete']} takes {model or 'none'}")
+    elif k.get("delete_options") is not None:
+        errors.append(f"{label}: delete_options without a delete method")
+    return errors
 
 
 def validate(kinds: list[dict], excluded: list[dict], services: dict, methods: dict) -> list[str]:
@@ -84,7 +179,12 @@ def validate(kinds: list[dict], excluded: list[dict], services: dict, methods: d
         for key in WRITES:
             if key in k and k[key] not in methods:
                 errors.append(f"{label}: unknown method {k[key]}")
-        singleton = k["identity"].get("kind") == "singleton"
+        identity = k["identity"].get("kind")
+        if identity not in IDENTITIES:
+            errors.append(f"{label}: identity kind {identity} is not one of {', '.join(IDENTITIES)}")
+            continue
+        singleton = identity == "singleton"
+        custom = identity == "custom"
         if singleton and ("create" in k or "delete" in k):
             errors.append(f"{label}: a singleton has no create or delete")
         if not singleton and "create" not in k and "update" not in k:
@@ -96,8 +196,11 @@ def validate(kinds: list[dict], excluded: list[dict], services: dict, methods: d
         entry = returned_defs(reader).get(k["entry"])
         if entry is None:
             errors.append(f"{label}: entry model {k['entry']} is not returned by {reader['name']}")
-        elif not singleton and k["identity"]["field"] not in (entry.get("properties") or {}):
-            errors.append(f"{label}: identity field {k['identity']['field']} is not on {k['entry']}")
+            continue
+        if not singleton and not custom and k["identity"].get("field") not in (entry.get("properties") or {}):
+            errors.append(f"{label}: identity field {k['identity'].get('field')} is not on {k['entry']}")
+        if not custom:
+            errors.extend(validate_overlay(k, {x["kind"]: x for x in kinds}, methods, entry))
     return errors
 
 

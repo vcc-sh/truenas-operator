@@ -15,7 +15,7 @@ import sys
 import tomllib
 
 PATTERN = re.compile(
-    r"(?i)(password|passwd|passphrase|secret|private_?key|token|bindpw|psk|salt|credentials|webhook"
+    r"(?i)(password|passwd|passphrase|secret|private_?key|token|bindpw|psk|salt|credentials|webhook|hash"
     r"|(^|_)keys?$|_key_|^key$)"
 )
 

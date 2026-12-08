@@ -46,13 +46,45 @@ def run(kinds_toml: str, *flags: str, dump: str = MINI, out_dir: str | None = No
         return r, text
 
 
-def dump_with(*method_names: str, job: bool = False) -> str:
-    """The fixture plus empty methods of the given names, written to a temp file."""
+# A create/update body with a nested object, as `pool.dataset.create` has.
+BODY_ACCEPTS = {
+    "type": "object",
+    "properties": {"data": {"$ref": "#/$defs/Body"}},
+    "required": ["data"],
+    "$defs": {
+        "Body": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "group": {"type": "integer"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "enc": {"$ref": "#/$defs/Enc"},
+            },
+        },
+        "Enc": {"type": "object", "properties": {"passphrase": {"type": "string"}}},
+    },
+}
+DELETE_ACCEPTS = {
+    "type": "object",
+    "properties": {"id": {"type": "integer"}, "options": {"$ref": "#/$defs/DelOpts"}},
+    "required": ["id"],
+    "$defs": {"DelOpts": {"type": "object", "properties": {"force": {"type": "boolean"}}}},
+}
+
+
+def dump_with(*method_names: str, job: bool = False, bodies: bool = False) -> str:
+    """The fixture plus empty methods of the given names, written to a temp file. With `bodies`,
+    `svc.one.create` takes BODY_ACCEPTS and `svc.one.delete` DELETE_ACCEPTS."""
     import json
 
     with open(MINI) as f:
         d = json.load(f)
     for name in method_names:
+        accepts = {"type": "object", "properties": {}, "required": []}
+        if bodies and name == "svc.one.create":
+            accepts = BODY_ACCEPTS
+        if bodies and name == "svc.one.delete":
+            accepts = DELETE_ACCEPTS
         d["methods"].append(
             {
                 "name": name,
@@ -60,7 +92,7 @@ def dump_with(*method_names: str, job: bool = False) -> str:
                 "doc": "",
                 "job": job,
                 "schemas": {
-                    "accepts": {"type": "object", "properties": {}, "required": []},
+                    "accepts": accepts,
                     "returns": {"type": "object", "properties": {"result": {"type": "null"}}},
                 },
             }
@@ -145,6 +177,47 @@ class CoverageTest(unittest.TestCase):
         r, _ = run(ONE_KIND + '[[excluded]]\nservice = "svc.one"\nwhy = "no"\n', dump=self.full)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("svc.one", r.stderr)
+
+    def test_custom_identity_skips_the_field_check(self):
+        custom = ONE_KIND.replace('identity = { field = "id", kind = "integer" }', 'identity = { kind = "custom" }')
+        r, text = run(custom, dump=self.full)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("`Thing`", text)
+        r, _ = run(ONE_KIND.replace('kind = "integer"', 'kind = "uuid"'), dump=self.full)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("uuid", r.stderr)
+
+    def test_overlay_vocabulary_is_checked_against_the_bodies(self):
+        path = dump_with("svc.one.create", "svc.one.update", "svc.one.delete", bodies=True)
+        try:
+            good = ONE_KIND + (
+                'refs = { group = "Thing", parent = "Thing" }\n'
+                'secrets = ["enc.passphrase"]\nunordered = ["tags"]\nignore = ["group"]\n'
+                'compare = { group = "id-of" }\nmatch_by = ["name"]\ndelete_options = "DelOpts"\n'
+            )
+            r, _ = run(good, dump=path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for bad, needle in [
+                ('secrets = ["enc.key"]\n', "enc.key"),
+                ('ignore = ["nope"]\n', "nope"),
+                ('unordered = ["name.x"]\n', "name.x"),
+                ('compare = { group = "fuzzy" }\n', "fuzzy"),
+                ('compare = { gruop = "id-of" }\n', "gruop"),
+                ('refs = { group = "Other" }\n', "Other"),
+                ('refs = { grp = "Thing" }\n', "grp"),
+                ('match_by = ["label"]\n', "label"),
+                ('delete_options = "Wrong"\n', "Wrong"),
+            ]:
+                r, _ = run(ONE_KIND + bad, dump=path)
+                self.assertEqual(r.returncode, 1, bad + r.stdout + r.stderr)
+                self.assertIn(needle, r.stderr, bad)
+        finally:
+            os.unlink(path)
+
+    def test_delete_options_need_a_delete_method(self):
+        r, _ = run(ONE_KIND.replace('delete = "svc.one.delete"\n', "") + 'delete_options = "DelOpts"\n', dump=self.full)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("delete_options", r.stderr)
 
     def test_check_mode_detects_stale_file(self):
         with tempfile.TemporaryDirectory() as d:
