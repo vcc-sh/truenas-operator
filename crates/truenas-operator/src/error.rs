@@ -8,6 +8,8 @@ pub enum Error {
     Kube(#[from] kube::Error),
     #[error("box: {0}")]
     Api(#[from] truenas_api::Error),
+    #[error("{method}: the API key's roles do not allow this call")]
+    Role { method: String },
     #[error("provider: {0}")]
     Provider(String),
     #[error("invalid spec: {0}")]

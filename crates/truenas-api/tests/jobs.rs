@@ -301,3 +301,24 @@ async fn a_removed_event_makes_the_wait_job_gone() {
         .unwrap();
     assert!(matches!(err, Error::JobGone(JobId(7))), "{err:?}");
 }
+
+/// The operator runs calls inside spawned tasks: every client future must be `Send`.
+#[tokio::test]
+async fn client_futures_are_send() {
+    fn assert_send<T: Send>(_: &T) {}
+    let m = MockBox::start().await;
+    let c = client(&m).await;
+    let call = c.call_raw("system.version", vec![]);
+    assert_send(&call);
+    call.await.unwrap();
+    let wait = c.wait_job::<serde_json::Value>(JobId(1), Some(Duration::from_millis(10)));
+    assert_send(&wait);
+    let _ = wait.await;
+    let retry = c.call_with_retry(
+        "system.version",
+        vec![],
+        truenas_api::RetryPolicy::default(),
+    );
+    assert_send(&retry);
+    retry.await.unwrap();
+}

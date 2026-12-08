@@ -7,6 +7,7 @@
 //! - [`crd`]: the shared custom-resource types and the `ProviderConfig` CRD.
 //! - [`compare`], [`refs`], [`secrets`]: desired against observed, `…Ref` and `…SecretRef`
 //!   resolution, all over JSON so one implementation serves every kind.
+//! - [`external`]: observe, create, update and delete on the box, generic over a kind.
 //! - [`kind`]: what the build knows about a kind; [`kinds`]: the kinds themselves, generated
 //!   from `kinds.toml` and the API dump.
 //! - [`logging`]: the process-wide tracing subscriber; [`yaml`]: YAML a YAML 1.1 reader agrees
@@ -15,6 +16,7 @@
 pub mod compare;
 pub mod crd;
 pub mod error;
+pub mod external;
 pub mod kind;
 pub mod kinds;
 pub mod logging;

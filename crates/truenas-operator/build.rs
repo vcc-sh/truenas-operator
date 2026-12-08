@@ -95,9 +95,17 @@ fn main() {
         out.push_str(&render_kind(k, b));
     }
 
-    out.push_str("/// Invoke `$m!(<Kind>)` once per generated kind, in overlay order.\n");
+    out.push_str("/// Invoke `$m!(<Kind>)` once per implemented kind, generated ones first in overlay order, then the hand-written ones.\n");
     out.push_str("macro_rules! for_each_kind {\n    ($m:ident) => {\n");
     for (k, _) in &bodies {
+        out.push_str(&format!("        $m!({});\n", k.kind));
+    }
+    // Hand-written kinds live in `kinds/<snake>.rs` and are re-exported by `kinds.rs`.
+    for k in overlay
+        .kind
+        .iter()
+        .filter(|k| k.status != "planned" && k.identity.kind == "custom")
+    {
         out.push_str(&format!("        $m!({});\n", k.kind));
     }
     out.push_str("    };\n}\n\n");

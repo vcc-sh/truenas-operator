@@ -254,7 +254,9 @@ impl Client {
     ) -> Result<broadcast::Receiver<CollectionUpdate>> {
         let mut state = self.state();
         loop {
-            match *state.borrow_and_update() {
+            // Copied out: a `watch::Ref` held across the await would make the future `!Send`.
+            let current = *state.borrow_and_update();
+            match current {
                 ClientState::Connected => match self.events().await {
                     Ok(events) => return Ok(events),
                     // Lost again between the state read and the subscribe.
