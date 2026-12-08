@@ -60,6 +60,16 @@ class LintSecretsTest(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_pattern_catches_common_spellings(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("lint_secrets", LINT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for name in ("api_key", "passwd", "sed_passwd", "dhchap_key", "encryption_key", "host_rsa_key",
+                     "service_key", "encryption_salt", "service_account_credentials", "webhook_url"):
+            self.assertIsNotNone(mod.PATTERN.search(name), name)
+
     def test_stale_entry_fails(self):
         r = run(
             'not_secret = ["thing.create(token)"]\n'

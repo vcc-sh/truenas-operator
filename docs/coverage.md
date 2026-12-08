@@ -72,14 +72,11 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | planned |
 | `alertclasses` | singleton | `AlertClassesSettings` | call |  | planned |
 | `alertservice` | collection | `AlertService` | call |  | planned |
-| `app` | singleton | `App` | job | data-bearing | planned |
-| `app.registry` | collection | `AppRegistry` | call |  | planned |
 | `audit` | singleton | `AuditSettings` | call |  | planned |
 | `catalog` | singleton | `CatalogSettings` | call |  | planned |
 | `certificate` | collection | `Certificate` | job |  | planned |
 | `cronjob` | collection | `CronTask` | call |  | planned |
 | `directoryservices` | singleton | `DirectoryServicesSettings` | job |  | planned |
-| `docker` | singleton | `DockerSettings` | job |  | planned |
 | `failover` | singleton | `FailoverSettings` | call |  | planned |
 | `initshutdownscript` | collection | `InitShutdownScript` | call |  | planned |
 | `ipmi.lan` | collection | `IpmiLan` | call |  | planned |
@@ -124,14 +121,27 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | `vm.device` | collection | `VmDevice` | call |  | planned |
 | `vmware` | collection | `VmwareSnapshot` | call |  | planned |
 
+## `apps.truenas.vcc.sh`
+
+| Service | Shape | Kind | Writes | Data | Status |
+|---|---|---|---|---|---|
+| `app` | collection | `App` | job | data-bearing | planned |
+| `app.registry` | collection | `AppRegistry` | call |  | planned |
+| `docker` | singleton | `DockerSettings` | job |  | planned |
+
+## Left out on purpose
+
+| Service | Shape | Why |
+|---|---|---|
+| `pool` | collection | Pools are created from disks once, by hand, and never reconciled (the spec has no Pool kind). |
+
 ## Not covered by a kind
 
-Reachable through `truenasctl call` only. `pool` is a collection on purpose left out: pools are
-created from disks once, by hand, and never reconciled.
+Reachable through `truenasctl call` only. An `uncovered collection` or `uncovered singleton`
+row is a missing kind or a missing `[[excluded]]` entry.
 
 | Service | Shape |
 |---|---|
-| `pool` | uncovered collection |
 | `alert` | actions only |
 | `app.image` | actions only |
 | `app.ix_volume` | actions only |

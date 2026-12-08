@@ -4,8 +4,9 @@
 Usage: lint-secrets.py SPEC SECRETS_TOML
 
 Walks every model property (`Model.field`) and every method parameter (`method(param)`) in the
-dump whose name matches the secret pattern, and exits 1 listing those in neither the `[[secret]]`
-entries nor the `not_secret` allowlist, plus any entry in either list that the dump no longer has.
+dump whose name matches the secret pattern (passwords, keys, tokens, salts, credentials), and exits 1 listing those in neither the `[[secret]]`
+entries nor the `not_secret` allowlist, plus any entry in either list that the dump no longer has. A `[[secret]]` entry may name a field
+the pattern does not match (a webhook URL carrying a token); it only has to exist in the dump.
 """
 
 import json
@@ -13,22 +14,24 @@ import re
 import sys
 import tomllib
 
-PATTERN = re.compile(r"(?i)(password|passphrase|secret|private_?key|token|^key$|bindpw|psk)")
+PATTERN = re.compile(
+    r"(?i)(password|passwd|passphrase|secret|private_?key|token|bindpw|psk|salt|credentials|webhook"
+    r"|(^|_)keys?$|_key_|^key$)"
+)
 
 
-def matches(dump: dict) -> set[str]:
-    found: set[str] = set()
+def names(dump: dict) -> tuple[set[str], set[str]]:
+    """Every model field and method parameter in the dump, and the subset that looks secret."""
+    every: set[str] = set()
     for method in dump["methods"]:
         schemas = method["schemas"]
         for side in ("accepts", "returns"):
             for model, schema in (schemas[side].get("$defs") or {}).items():
                 for field in schema.get("properties") or {}:
-                    if PATTERN.search(field):
-                        found.add(f"{model}.{field}")
+                    every.add(f"{model}.{field}")
         for param in schemas["accepts"].get("properties") or {}:
-            if PATTERN.search(param):
-                found.add(f"{method['name']}({param})")
-    return found
+            every.add(f"{method['name']}({param})")
+    return every, {n for n in every if PATTERN.search(n.rsplit(".", 1)[-1].split("(")[-1].rstrip(")"))}
 
 
 def listed(secrets: dict) -> tuple[set[str], set[str]]:
@@ -50,12 +53,13 @@ def main(argv: list[str]) -> int:
     with open(argv[2], "rb") as f:
         secrets = tomllib.load(f)
 
-    found = matches(dump)
+    every, found = names(dump)
     secret, not_secret = listed(secrets)
     problems = []
     for name in sorted(found - secret - not_secret):
         problems.append(f"undecided: {name}")
-    for name in sorted((secret | not_secret) - found):
+    # A secret the pattern cannot see by name (a webhook `url`) may be listed; it must exist.
+    for name in sorted((secret | not_secret) - every):
         problems.append(f"not in the dump: {name}")
     for name in sorted(secret & not_secret):
         problems.append(f"in both lists: {name}")

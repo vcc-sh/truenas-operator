@@ -109,6 +109,43 @@ class CoverageTest(unittest.TestCase):
         self.assertRegex(text, r"`core`.*actions only")
         self.assertRegex(text, r"`svc\.two`.*actions only")
 
+    def test_collection_with_a_config_method_is_a_collection(self):
+        # Like `app`: query + create + update + config. The kind has create, so the shape is collection.
+        path = dump_with("svc.one.create", "svc.one.update", "svc.one.delete", "svc.one.config")
+        try:
+            r, text = run(ONE_KIND, dump=path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        row = next(line for line in text.splitlines() if "`Thing`" in line)
+        self.assertIn("| collection |", row)
+
+    def test_singleton_with_a_query_method_is_a_singleton(self):
+        # Like `audit`: config + update + a query over something else; no create.
+        path = dump_with("svc.one.update", "svc.one.config")
+        singleton = (
+            ONE_KIND.replace('identity = { field = "id", kind = "integer" }', 'identity = { kind = "singleton" }')
+            .replace('create = "svc.one.create"\n', "")
+            .replace('delete = "svc.one.delete"\n', 'config = "svc.one.config"\n')
+        )
+        try:
+            r, text = run(singleton, dump=path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(r.returncode, 1, "fixture config returns no Entry model, so validation must fail: " + r.stdout)
+        self.assertIn("Entry", r.stderr)
+
+    def test_excluded_services_are_listed_with_their_reason(self):
+        r, text = run('[[excluded]]\nservice = "svc.one"\nwhy = "left out on purpose"\n', dump=self.full)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(text, r"`svc\.one`.*left out on purpose")
+        self.assertNotRegex(text, r"`svc\.one`.*uncovered")
+
+    def test_kind_on_an_excluded_service_is_rejected(self):
+        r, _ = run(ONE_KIND + '[[excluded]]\nservice = "svc.one"\nwhy = "no"\n', dump=self.full)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("svc.one", r.stderr)
+
     def test_check_mode_detects_stale_file(self):
         with tempfile.TemporaryDirectory() as d:
             r, _ = run(ONE_KIND, dump=self.full, out_dir=d)

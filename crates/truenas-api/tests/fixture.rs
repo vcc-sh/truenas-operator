@@ -12,7 +12,15 @@ use truenas_api::{
 
 #[test]
 fn every_method_has_an_operation() {
-    assert_eq!(op::ALL, ["core.ping", "svc.one.query", "svc.two.create"]);
+    assert_eq!(
+        op::ALL,
+        [
+            "core.ping",
+            "svc.one.query",
+            "svc.two.create",
+            "svc.three.get"
+        ]
+    );
     assert_eq!(<op::core::Ping as Operation>::METHOD, "core.ping");
     assert_eq!(<op::svc_one::Query as Operation>::METHOD, "svc.one.query");
     assert_eq!(<op::svc_two::Create as Operation>::METHOD, "svc.two.create");
@@ -98,4 +106,26 @@ fn result_type_is_the_result_property() {
     assert!(
         serde_json::from_value::<<op::core::Ping as Operation>::Result>(json!("ping")).is_err()
     );
+}
+
+#[test]
+fn fields_named_like_schema_keywords_survive() {
+    // `title`, `default`, `description` and `properties` are API field names here, not keywords.
+    let k: types::Keywordy = serde_json::from_value(json!({
+        "title": "t", "default": "d", "description": "x", "properties": 3
+    }))
+    .unwrap();
+    // Typed moves: a field degraded to `serde_json::Value` would still compare equal to "t".
+    let (title, default): (String, String) = (k.title, k.default);
+    let (description, properties): (Option<String>, i64) = (k.description, k.properties);
+    assert_eq!(
+        (
+            title.as_str(),
+            default.as_str(),
+            description.as_deref(),
+            properties
+        ),
+        ("t", "d", Some("x"), 3)
+    );
+    assert_eq!(<op::svc_three::Get as Operation>::METHOD, "svc.three.get");
 }

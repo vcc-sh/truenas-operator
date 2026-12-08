@@ -167,6 +167,61 @@
    "input_pipes": null,
    "output_pipes": null,
    "check_pipes": null
+  },
+  {
+   "name": "svc.three.get",
+   "roles": [],
+   "doc": "Returns a model whose fields are named like JSON Schema keywords.",
+   "schemas": {
+    "accepts": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    },
+    "returns": {
+     "type": "object",
+     "properties": {
+      "result": {
+       "$ref": "#/$defs/Keywordy"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "$defs": {
+      "Keywordy": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "title": {
+         "type": "string",
+         "title": "Title"
+        },
+        "default": {
+         "type": "string",
+         "default": "x"
+        },
+        "description": {
+         "type": "string"
+        },
+        "properties": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "title",
+        "default",
+        "properties"
+       ]
+      }
+     }
+    }
+   },
+   "removed_in": null,
+   "job": false,
+   "input_pipes": null,
+   "output_pipes": null,
+   "check_pipes": null
   }
  ],
  "events": []

@@ -7,8 +7,16 @@ use truenas_api::{op, operation::Operation};
 
 #[test]
 fn vendored_dump_is_whole() {
-    assert!(op::ALL.len() > 700, "{} methods", op::ALL.len());
-    assert!(op::ALL.contains(&"pool.dataset.create"));
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/specs/v25.10.5.json"))
+        .unwrap();
+    let dump: serde_json::Value = serde_json::from_str(&spec).unwrap();
+    let methods: Vec<&str> = dump["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(op::ALL, methods.as_slice());
     assert_eq!(<op::core::Ping as Operation>::METHOD, "core.ping");
     let jobs: Vec<bool> = vec![
         <op::pool::Create as Operation>::JOB,

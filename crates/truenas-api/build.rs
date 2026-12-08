@@ -159,70 +159,105 @@ impl Defs {
     }
 }
 
-/// The schema with documentation text removed and keys sorted: equal strings mean equal shapes.
+/// The schema with documentation text and defaults removed (at schema nodes only; a property may
+/// be *named* `title`) and keys sorted: equal strings mean equal shapes.
 fn canonical(v: &Value) -> String {
-    fn strip(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => {
-                let mut entries: Vec<(&String, &Value)> = m
-                    .iter()
-                    .filter(|(k, _)| !matches!(k.as_str(), "description" | "title" | "examples"))
-                    .collect();
-                entries.sort_by(|a, b| a.0.cmp(b.0));
-                let mut out = serde_json::Map::new();
-                for (k, v) in entries {
-                    out.insert(k.clone(), strip(v));
-                }
-                Value::Object(out)
-            }
-            Value::Array(a) => Value::Array(a.iter().map(strip).collect()),
-            other => other.clone(),
+    let mut stripped = v.clone();
+    visit_schema(&mut stripped, &mut |m| {
+        for key in ["description", "title", "examples", "default"] {
+            m.remove(key);
         }
-    }
-    strip(v).to_string()
+    });
+    sorted(&stripped).to_string()
 }
 
-/// `#/$defs/<local>` → `#/definitions/<global>` throughout, titles and defaults dropped, and
-/// pydantic's `anyOf` → `oneOf`:
-/// pydantic writes every union as `anyOf`, but its members are alternatives, and typify renders
-/// `oneOf` as an enum where it renders `anyOf` as a struct of flattened optional members, which
-/// fails for members that are not objects.
-fn rewrite_refs(v: &mut Value, map: &BTreeMap<String, String>) {
+fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
-            if let Some(any_of) = m.remove("anyOf") {
-                m.insert("oneOf".to_string(), any_of);
+            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            let mut out = serde_json::Map::new();
+            for (k, v) in entries {
+                out.insert(k.clone(), sorted(v));
             }
-            // pydantic titles every property after its field name ("Type", "Key"); typify names
-            // inline types after their title and merges same-named ones, so two models' `type`
-            // discriminators would share one enum. Without titles typify derives names from
-            // the owning model and property instead.
-            m.remove("title");
-            // typify checks every `default` against its schema and pydantic's defaults do not
-            // always fit (a union member's default of `null` for a non-nullable field). The
-            // generated types do not need them: an optional field is `Option` and an omitted
-            // parameter takes the server's default.
-            m.remove("default");
-            if let Some(Value::String(r)) = m.get_mut("$ref") {
-                if let Some(local) = r.strip_prefix("#/$defs/") {
-                    let global = map
-                        .get(local)
-                        .unwrap_or_else(|| panic!("$ref to unknown definition {local}"));
-                    *r = format!("#/definitions/{global}");
-                } else {
-                    assert!(
-                        r.starts_with("#/definitions/"),
-                        "unsupported $ref form: {r}"
-                    );
-                }
-            }
-            for value in m.values_mut() {
-                rewrite_refs(value, map);
+            Value::Object(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Call `f` on every schema node under `v`, descending only through the keywords whose values
+/// are schemas (or maps and lists of schemas). Property names, enum values and the like are
+/// never mistaken for keywords: a model may have a field called `title` or `default`.
+fn visit_schema(v: &mut Value, f: &mut dyn FnMut(&mut serde_json::Map<String, Value>)) {
+    const SCHEMA: &[&str] = &[
+        "items",
+        "additionalProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+        "propertyNames",
+        "contains",
+    ];
+    const SCHEMA_MAP: &[&str] = &["properties", "patternProperties", "$defs", "definitions"];
+    const SCHEMA_LIST: &[&str] = &["oneOf", "anyOf", "allOf", "prefixItems"];
+    let Value::Object(m) = v else { return };
+    f(m);
+    for key in SCHEMA {
+        if let Some(child @ Value::Object(_)) = m.get_mut(*key) {
+            visit_schema(child, f);
+        }
+    }
+    for key in SCHEMA_MAP {
+        if let Some(Value::Object(map)) = m.get_mut(*key) {
+            for child in map.values_mut() {
+                visit_schema(child, f);
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(|v| rewrite_refs(v, map)),
-        _ => {}
     }
+    for key in SCHEMA_LIST {
+        if let Some(Value::Array(list)) = m.get_mut(*key) {
+            for child in list.iter_mut() {
+                visit_schema(child, f);
+            }
+        }
+    }
+}
+
+/// At every schema node: `#/$defs/<local>` → `#/definitions/<global>`, titles and defaults
+/// dropped, and pydantic's `anyOf` → `oneOf`.
+///
+/// pydantic writes every union as `anyOf`, but its members are alternatives, and typify renders
+/// `oneOf` as an enum where it renders `anyOf` as a struct of flattened optional members, which
+/// fails for members that are not objects. typify checks every `default` against its schema and
+/// pydantic's do not always fit (a union member's `null` default on a non-nullable field); the
+/// generated types do not need them, an omitted parameter takes the server's default. pydantic
+/// titles every property after its field name ("Type", "Key"); typify names inline types after
+/// their title and merges same-named ones, so two models' `type` discriminators would share one
+/// enum; without titles typify derives names from the owning model and property instead.
+fn rewrite_refs(v: &mut Value, map: &BTreeMap<String, String>) {
+    visit_schema(v, &mut |m| {
+        if let Some(any_of) = m.remove("anyOf") {
+            m.insert("oneOf".to_string(), any_of);
+        }
+        m.remove("title");
+        m.remove("default");
+        if let Some(Value::String(r)) = m.get_mut("$ref") {
+            if let Some(local) = r.strip_prefix("#/$defs/") {
+                let global = map
+                    .get(local)
+                    .unwrap_or_else(|| panic!("$ref to unknown definition {local}"));
+                *r = format!("#/definitions/{global}");
+            } else {
+                assert!(
+                    r.starts_with("#/definitions/"),
+                    "unsupported $ref form: {r}"
+                );
+            }
+        }
+    });
 }
 
 fn global_of_ref(r: &str) -> &str {
@@ -433,7 +468,7 @@ impl Op {
 /// directly, anything else as a synthesized named definition.
 fn type_expr(defs: &mut Defs, hint: &str, s: &Value, origin: &str) -> String {
     if let Some(Value::String(r)) = s.get("$ref") {
-        return format!("types::{}", rust_name(global_of_ref(r)));
+        return format!("crate::types::{}", rust_name(global_of_ref(r)));
     }
     if s.get("enum").is_some() || s.get("const").is_some() || s.get("allOf").is_some() {
         return synth(defs, hint, s, origin);
@@ -488,7 +523,7 @@ fn type_expr(defs: &mut Defs, hint: &str, s: &Value, origin: &str) -> String {
 
 fn synth(defs: &mut Defs, hint: &str, s: &Value, origin: &str) -> String {
     format!(
-        "types::{}",
+        "crate::types::{}",
         rust_name(&defs.synthesize(hint, s.clone(), origin))
     )
 }
@@ -665,9 +700,6 @@ fn render_ops(ops: &[Op]) -> String {
     out.push_str("];\n\n");
     for (service, ops) in by_service {
         out.push_str(&format!("pub mod {} {{\n", ident(service)));
-        out.push_str(
-            "    #![allow(unused_imports)]\n    use crate::{operation::{Operation, Positional, to_value}, types};\n\n",
-        );
         for op in ops {
             let doc = op.doc.split("\n\n").next().unwrap_or("").trim();
             for line in doc.lines() {
@@ -680,7 +712,10 @@ fn render_ops(ops: &[Op]) -> String {
             out.push_str(&format!("    /// `{}`{job}\n", op.method));
             out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]\n");
             out.push_str(&format!("    pub struct {};\n\n", op.ident));
-            out.push_str(&format!("    impl Operation for {} {{\n", op.ident));
+            out.push_str(&format!(
+                "    impl crate::operation::Operation for {} {{\n",
+                op.ident
+            ));
             out.push_str(&format!(
                 "        const METHOD: &'static str = {:?};\n",
                 op.method
@@ -710,7 +745,10 @@ fn render_ops(ops: &[Op]) -> String {
                 }
                 out.push_str("    }\n\n");
             }
-            out.push_str(&format!("    impl Positional for {}Params {{\n", op.ident));
+            out.push_str(&format!(
+                "    impl crate::operation::Positional for {}Params {{\n",
+                op.ident
+            ));
             out.push_str("        fn positional(&self) -> Result<Vec<::serde_json::Value>, ::serde_json::Error> {\n");
             if op.params.is_empty() {
                 out.push_str("            Ok(Vec::new())\n");
@@ -720,7 +758,10 @@ fn render_ops(ops: &[Op]) -> String {
                 let mutability = if optional.is_empty() { "" } else { "mut " };
                 out.push_str(&format!("            let {mutability}values = vec![\n"));
                 for p in &required {
-                    out.push_str(&format!("                to_value(&self.{})?,\n", p.ident));
+                    out.push_str(&format!(
+                        "                crate::operation::to_value(&self.{})?,\n",
+                        p.ident
+                    ));
                 }
                 out.push_str("            ];\n");
                 if !optional.is_empty() {
@@ -730,7 +771,7 @@ fn render_ops(ops: &[Op]) -> String {
                     ));
                     for p in &optional {
                         out.push_str(&format!(
-                            "                self.{}.as_ref().map(to_value).transpose()?,\n",
+                            "                self.{}.as_ref().map(crate::operation::to_value).transpose()?,\n",
                             p.ident
                         ));
                     }
@@ -746,7 +787,9 @@ fn render_ops(ops: &[Op]) -> String {
                 op.ident
             ));
             out.push_str("        fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {\n");
-            out.push_str("            self.positional().map_err(::serde::ser::Error::custom)?.serialize(serializer)\n");
+            out.push_str(
+                "            crate::operation::Positional::positional(self).map_err(::serde::ser::Error::custom)?.serialize(serializer)\n",
+            );
             out.push_str("        }\n    }\n\n");
         }
         out.push_str("}\n\n");
