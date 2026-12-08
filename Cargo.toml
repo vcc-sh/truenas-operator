@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members  = ["crates/truenas-api", "crates/truenas-mock"]
+members  = ["crates/truenas-api", "crates/truenas-mock", "crates/truenasctl"]
 
 [workspace.package]
 # The operator, the CLI and the chart release together: bump this and Chart.yaml, then tag vX.Y.Z.
@@ -12,6 +12,7 @@ rust-version = "1.91"
 
 [workspace.dependencies]
 anyhow            = "1"
+clap              = { version = "4.6", features = ["derive", "env"] }
 futures           = "0.3"
 parking_lot       = "0.12"
 prometheus-client = "0.26"

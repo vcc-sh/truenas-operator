@@ -27,6 +27,8 @@ pub mod metrics;
 pub mod operation;
 pub mod protocol;
 pub mod secret;
+#[cfg(feature = "spec")]
+pub mod spec;
 
 #[cfg(not(truenas_api_fixture))]
 pub use client::{

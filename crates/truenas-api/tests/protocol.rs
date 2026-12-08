@@ -24,20 +24,26 @@ fn request_serializes_like_the_official_client() {
 fn incoming_distinguishes_reply_and_notification() {
     let reply: Incoming =
         serde_json::from_str(r#"{"jsonrpc":"2.0","id":"a","result":"pong"}"#).unwrap();
+    let Incoming::Reply(reply) = reply else {
+        panic!("not a reply");
+    };
     assert!(matches!(
-        reply,
-        Incoming::Reply(Reply {
+        *reply,
+        Reply {
             result: Some(_),
             error: None,
             ..
-        })
+        }
     ));
 
     let err: Incoming = serde_json::from_str(
         r#"{"jsonrpc":"2.0","id":"a","error":{"code":-32001,"message":"Method call error","data":{"error":207,"errname":"ENOTAUTHENTICATED","reason":"x","extra":null,"trace":null}}}"#,
     )
     .unwrap();
-    let Incoming::Reply(Reply { error: Some(e), .. }) = err else {
+    let Incoming::Reply(err) = err else {
+        panic!("not a reply");
+    };
+    let Reply { error: Some(e), .. } = *err else {
         panic!("not an error reply");
     };
     assert_eq!(e.code, -32001);

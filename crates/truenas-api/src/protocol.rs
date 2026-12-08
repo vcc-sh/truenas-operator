@@ -37,7 +37,8 @@ impl Request {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Incoming {
-    Reply(Reply),
+    /// Boxed: a reply carries a whole result and an error frame, a notification one `Value`.
+    Reply(Box<Reply>),
     Notification(Notification),
 }
 

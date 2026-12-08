@@ -241,6 +241,7 @@ async fn run(
                 };
                 match serde_json::from_str::<Incoming>(&text) {
                     Ok(Incoming::Reply(reply)) => {
+                        let reply = *reply;
                         if pings_in_flight.remove(&reply.id).is_some() {
                             continue;
                         }

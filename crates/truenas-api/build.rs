@@ -84,6 +84,16 @@ fn main() {
     let out = Path::new(&out_dir);
     write(&out.join("types.rs"), &types_src);
     write(&out.join("op.rs"), &op_src);
+    // The `spec` feature parses the same file at runtime; hand it the absolute path so the
+    // vendored and the fixture builds each describe themselves.
+    let spec_abs = fs::canonicalize(&spec).unwrap_or_else(|e| panic!("canonicalize {spec}: {e}"));
+    write(
+        &out.join("spec.rs"),
+        &format!(
+            "/// The API dump this build was generated from, verbatim.\npub const DUMP_JSON: &str = include_str!({:?});\n",
+            spec_abs.display().to_string()
+        ),
+    );
     write(
         &out.join("version.rs"),
         &format!(
