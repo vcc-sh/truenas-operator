@@ -7,8 +7,9 @@ Every kind's methods must exist in the dump, its entry model must be what the se
 (or config) returns, and its identity field must be on that model; a violation is written to
 stderr and exits 1. The table has one section per API group (service, shape, kind, whether its
 writes are jobs, whether it holds data, status) and a final section listing every service no
-kind covers, so nothing is forgotten silently. `--check` exits 1 when the file on disk differs
-from what would be written.
+kind covers, so nothing is forgotten silently; `[[excluded]]` entries (service, why) name the
+services left out on purpose. `--check` exits 1 when the file on disk differs from what would be
+written.
 """
 
 import argparse
@@ -32,9 +33,13 @@ def services_of(dump: dict) -> dict[str, dict[str, dict]]:
 
 
 def shape_of(methods: dict[str, dict]) -> str:
+    # A service with both (`app`: query/create/update plus a `config`) is a collection; a
+    # singleton's `query` (`audit`) queries something other than its own settings.
+    if "query" in methods and "create" in methods:
+        return "collection"
     if "config" in methods and "update" in methods:
         return "singleton"
-    if "query" in methods and ("create" in methods or "update" in methods):
+    if "query" in methods and "update" in methods:
         return "collection"
     return "actions only"
 
@@ -43,10 +48,19 @@ def returned_defs(method: dict) -> dict:
     return method["schemas"]["returns"].get("$defs") or {}
 
 
-def validate(kinds: list[dict], services: dict, methods: dict) -> list[str]:
+def validate(kinds: list[dict], excluded: list[dict], services: dict, methods: dict) -> list[str]:
     errors = []
     seen_kind: set[str] = set()
     seen_short: set[str] = set()
+    left_out = {e.get("service") for e in excluded}
+    for e in excluded:
+        if "service" not in e or "why" not in e:
+            errors.append(f"excluded entry {e}: needs `service` and `why`")
+        elif e["service"] not in services:
+            errors.append(f"excluded: unknown service {e['service']}")
+    for k in kinds:
+        if k.get("service") in left_out:
+            errors.append(f"{k.get('kind', '?')}: {k['service']} is listed under [[excluded]]")
     for k in kinds:
         label = k.get("kind", "?")
         for key in REQUIRED:
@@ -87,8 +101,9 @@ def validate(kinds: list[dict], services: dict, methods: dict) -> list[str]:
     return errors
 
 
-def render(dump: dict, kinds: list[dict], services: dict, methods: dict) -> str:
+def render(dump: dict, kinds: list[dict], excluded: list[dict], services: dict, methods: dict) -> str:
     by_service = {k["service"]: k for k in kinds}
+    left_out = {e["service"]: e["why"] for e in excluded}
     lines = [
         "# Coverage",
         "",
@@ -115,18 +130,22 @@ def render(dump: dict, kinds: list[dict], services: dict, methods: dict) -> str:
             data = "data-bearing" if k.get("data_bearing") else ""
             lines.append(f"| `{k['service']}` | {shape} | `{k['kind']}` | {'job' if job else 'call'} | {data} | {k['status']} |")
         lines.append("")
+    lines += ["## Left out on purpose", "", "| Service | Shape | Why |", "|---|---|---|"]
+    for service in sorted(left_out):
+        lines.append(f"| `{service}` | {shape_of(services[service])} | {left_out[service]} |")
     lines += [
+        "",
         "## Not covered by a kind",
         "",
-        "Reachable through `truenasctl call` only. `pool` is a collection on purpose left out: pools are",
-        "created from disks once, by hand, and never reconciled.",
+        "Reachable through `truenasctl call` only. An `uncovered collection` or `uncovered singleton`",
+        "row is a missing kind or a missing `[[excluded]]` entry.",
         "",
         "| Service | Shape |",
         "|---|---|",
     ]
     rows = []
     for service, ms in services.items():
-        if service in by_service:
+        if service in by_service or service in left_out:
             continue
         shape = shape_of(ms)
         rows.append((0 if shape != "actions only" else 1, service, f"uncovered {shape}" if shape != "actions only" else shape))
@@ -147,17 +166,19 @@ def main(argv: list[str]) -> int:
     with open(args.spec) as f:
         dump = json.load(f)
     with open(args.kinds, "rb") as f:
-        kinds = tomllib.load(f).get("kind", [])
+        overlay = tomllib.load(f)
+    kinds = overlay.get("kind", [])
+    excluded = overlay.get("excluded", [])
     methods = {m["name"]: m for m in dump["methods"]}
     services = services_of(dump)
 
-    errors = validate(kinds, services, methods)
+    errors = validate(kinds, excluded, services, methods)
     if errors:
         for e in errors:
             print(e, file=sys.stderr)
         return 1
 
-    text = render(dump, kinds, services, methods)
+    text = render(dump, kinds, excluded, services, methods)
     if args.check:
         current = open(args.output).read() if os.path.exists(args.output) else None
         if current != text:
@@ -168,7 +189,8 @@ def main(argv: list[str]) -> int:
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w") as f:
         f.write(text)
-    uncovered = sum(1 for s, ms in services.items() if s not in {k['service'] for k in kinds} and shape_of(ms) != "actions only")
+    covered = {k["service"] for k in kinds} | {e["service"] for e in excluded}
+    uncovered = sum(1 for s, ms in services.items() if s not in covered and shape_of(ms) != "actions only")
     print(f"wrote {args.output}: {len(kinds)} kinds, {uncovered} uncovered collection(s)/singleton(s)")
     return 0
 

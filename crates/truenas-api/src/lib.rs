@@ -3,9 +3,10 @@
 //! `types` and `op` are generated at build time from the vendored API dump under `specs/`;
 //! see `build.rs`. Nothing in them is written by hand.
 
-#![allow(clippy::large_enum_variant)]
-
 /// Every model the API's methods accept or return, one Rust type each.
+// typify's untagged enums for the API's unions carry variants of very different sizes; boxing
+// them is typify's call, not something to patch in generated output.
+#[allow(clippy::large_enum_variant)]
 pub mod types {
     include!(concat!(env!("OUT_DIR"), "/types.rs"));
 }

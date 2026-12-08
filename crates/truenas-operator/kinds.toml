@@ -846,20 +846,6 @@ entry    = "AppRegistryEntry"
 status   = "planned"
 
 [[kind]]
-kind     = "App"
-group    = "system"
-plural   = "apps"
-short    = "tnapp"
-service  = "app"
-identity = { field = "id", kind = "name" }
-create   = "app.create"
-update   = "app.update"
-delete   = "app.delete"
-entry    = "AppEntry"
-data_bearing = true
-status   = "planned"
-
-[[kind]]
 kind     = "ResilverSettings"
 group    = "system"
 plural   = "resilversettings"
@@ -907,18 +893,6 @@ identity = { kind = "singleton" }
 config   = "directoryservices.config"
 update   = "directoryservices.update"
 entry    = "DirectoryServicesEntry"
-status   = "planned"
-
-[[kind]]
-kind     = "DockerSettings"
-group    = "system"
-plural   = "dockersettings"
-short    = "tndock"
-service  = "docker"
-identity = { kind = "singleton" }
-config   = "docker.config"
-update   = "docker.update"
-entry    = "DockerEntry"
 status   = "planned"
 
 [[kind]]
@@ -1050,3 +1024,17 @@ update   = "vmware.update"
 delete   = "vmware.delete"
 entry    = "VMWareEntry"
 status   = "planned"
+
+# --- left out on purpose ------------------------------------------------------
+
+[[excluded]]
+service = "pool"
+why     = "Pools are created from disks once, by hand, and never reconciled (the spec has no Pool kind)."
+
+[[excluded]]
+service = "app"
+why     = "Apps are jobs with compose files as bodies; out of scope for the first release, they deserve their own design."
+
+[[excluded]]
+service = "docker"
+why     = "Docker settings go with apps; out of scope for the first release."
