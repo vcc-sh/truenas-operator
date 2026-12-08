@@ -12,7 +12,9 @@
 //! 2. Hands the table to typify. A definition typify cannot handle becomes
 //!    `pub type Name = serde_json::Value;` and is listed under "Fallback to Value" in
 //!    `GENERATED.md`, so the build never fails on a schema shape and the gap is visible.
-//! 3. Emits one module per service and one unit struct per method implementing
+//! 3. Types every field `secrets.toml` lists as `crate::secret::Secret`: the property's string
+//!    schema becomes a reference to a `__Secret` definition that typify is told is that type.
+//! 4. Emits one module per service and one unit struct per method implementing
 //!    `crate::operation::Operation`: the method name, whether it is a job, its roles, a `Params`
 //!    struct whose fields are the method's positional parameters in order (optional ones as
 //!    `Option`), and its `Result` type. Parameter and result types that are not a reference or
@@ -32,6 +34,9 @@ use serde_json::Value;
 use typify::typespace::TypespaceTrait;
 
 const DEFAULT_SPEC: &str = "specs/v25.10.5.json";
+const SECRETS: &str = "secrets.toml";
+/// The definition name standing for `crate::secret::Secret`; renders as `types::Secret`.
+const SECRET_DEF: &str = "__Secret";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TRUENAS_API_SPEC");
@@ -51,11 +56,15 @@ fn main() {
         .as_array()
         .unwrap_or_else(|| panic!("{spec}: no methods array"));
 
+    println!("cargo:rerun-if-changed={SECRETS}");
+    let secrets = Secrets::load(SECRETS);
     let mut defs = Defs::default();
     let mut ops = Vec::new();
     for m in methods {
-        ops.push(Op::from_dump(m, &mut defs));
+        ops.push(Op::from_dump(m, &mut defs, &secrets));
     }
+    // A fixture build need not know the vendored dump's models.
+    secrets.apply_to_models(&mut defs, spec == DEFAULT_SPEC);
 
     let (types_src, fallbacks) = generate_types(&defs);
     let op_src = render_ops(&ops);
@@ -173,7 +182,8 @@ fn canonical(v: &Value) -> String {
     strip(v).to_string()
 }
 
-/// `#/$defs/<local>` → `#/definitions/<global>` throughout, and pydantic's `anyOf` → `oneOf`:
+/// `#/$defs/<local>` → `#/definitions/<global>` throughout, titles and defaults dropped, and
+/// pydantic's `anyOf` → `oneOf`:
 /// pydantic writes every union as `anyOf`, but its members are alternatives, and typify renders
 /// `oneOf` as an enum where it renders `anyOf` as a struct of flattened optional members, which
 /// fails for members that are not objects.
@@ -183,6 +193,11 @@ fn rewrite_refs(v: &mut Value, map: &BTreeMap<String, String>) {
             if let Some(any_of) = m.remove("anyOf") {
                 m.insert("oneOf".to_string(), any_of);
             }
+            // pydantic titles every property after its field name ("Type", "Key"); typify names
+            // inline types after their title and merges same-named ones, so two models' `type`
+            // discriminators would share one enum. Without titles typify derives names from
+            // the owning model and property instead.
+            m.remove("title");
             // typify checks every `default` against its schema and pydantic's defaults do not
             // always fit (a union member's default of `null` for a non-nullable field). The
             // generated types do not need them: an optional field is `Option` and an omitted
@@ -215,6 +230,113 @@ fn global_of_ref(r: &str) -> &str {
         .unwrap_or_else(|| panic!("ref not rewritten: {r}"))
 }
 
+// --- secrets -----------------------------------------------------------------------------
+
+/// `secrets.toml`: which model fields and method parameters are secret-valued.
+#[derive(Default, serde::Deserialize)]
+struct Secrets {
+    #[serde(default)]
+    secret: Vec<SecretEntry>,
+    #[serde(default)]
+    #[allow(dead_code)] // The lint's allowlist; the build has no use for it.
+    not_secret: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum SecretEntry {
+    Model { model: String, field: String },
+    Param { method: String, param: String },
+}
+
+impl Secrets {
+    fn load(path: &str) -> Secrets {
+        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        toml::from_str(&text).unwrap_or_else(|e| panic!("parse {path}: {e}"))
+    }
+
+    fn is_param(&self, method: &str, param: &str) -> bool {
+        self.secret
+            .iter()
+            .any(|e| matches!(e, SecretEntry::Param { method: m, param: p } if m == method && p == param))
+    }
+
+    /// Retype every listed model field. `strict` makes a listed field the dump does not have a
+    /// build failure (the vendored dump moved on and the list must be revisited).
+    fn apply_to_models(&self, defs: &mut Defs, strict: bool) {
+        let mut used = false;
+        for entry in &self.secret {
+            let SecretEntry::Model { model, field } = entry else {
+                continue;
+            };
+            let globals: Vec<String> = defs
+                .shapes
+                .get(model)
+                .map(|shapes| shapes.iter().map(|(_, g)| g.clone()).collect())
+                .unwrap_or_default();
+            if globals.is_empty() {
+                assert!(!strict, "secrets.toml: model {model} is not in the dump");
+                continue;
+            }
+            for global in globals {
+                let schema = defs
+                    .table
+                    .get_mut(&global)
+                    .expect("shape names a definition");
+                let prop = schema["properties"]
+                    .get_mut(field)
+                    .unwrap_or_else(|| panic!("secrets.toml: {model}.{field} is not a property"));
+                secretize(prop, &format!("{model}.{field}"));
+                used = true;
+            }
+        }
+        if used {
+            defs.table.insert(
+                SECRET_DEF.to_string(),
+                serde_json::json!({"type": "string"}),
+            );
+        }
+    }
+}
+
+/// Replace the string schema in `schema` (itself, the items of an array, or the one non-null
+/// member of a union, recursively) with a reference to [`SECRET_DEF`].
+fn secretize(schema: &mut Value, what: &str) {
+    let secret_ref = serde_json::json!({"$ref": format!("#/definitions/{SECRET_DEF}")});
+    let string = Value::String("string".into());
+    let null = Value::String("null".into());
+    if schema.get("type") == Some(&string) && schema.get("enum").is_none() {
+        *schema = secret_ref;
+        return;
+    }
+    if schema.get("type") == Some(&Value::String("array".into())) {
+        // The dump leaves hashed-password lists untyped (`items: {}`); they hold strings.
+        let items = schema
+            .as_object_mut()
+            .expect("array schema is an object")
+            .entry("items")
+            .or_insert(Value::Null);
+        if items.as_object().is_none_or(serde_json::Map::is_empty) {
+            *items = serde_json::json!({"type": "string"});
+        }
+        secretize(items, what);
+        return;
+    }
+    for key in ["oneOf", "anyOf"] {
+        if let Some(Value::Array(members)) = schema.get_mut(key) {
+            let mut non_null: Vec<&mut Value> = members
+                .iter_mut()
+                .filter(|m| m.get("type") != Some(&null))
+                .collect();
+            if let [only] = non_null.as_mut_slice() {
+                secretize(only, what);
+                return;
+            }
+        }
+    }
+    panic!("secrets.toml: {what} is not a string, a list of strings, or nullable either: {schema}");
+}
+
 // --- operations --------------------------------------------------------------------------
 
 struct Param {
@@ -236,7 +358,7 @@ struct Op {
 }
 
 impl Op {
-    fn from_dump(m: &Value, defs: &mut Defs) -> Op {
+    fn from_dump(m: &Value, defs: &mut Defs, secrets: &Secrets) -> Op {
         let method = m["name"].as_str().expect("method name").to_string();
         let (service, last) = method.rsplit_once('.').unwrap_or(("", &method));
         let pascal = method.to_pascal_case();
@@ -264,7 +386,14 @@ impl Op {
         for (name, schema) in props {
             let hint = format!("{pascal}{}", name.to_pascal_case());
             let required = required.contains(name);
-            let mut ty = type_expr(defs, &hint, schema, &origin_a);
+            let mut schema = schema.clone();
+            if secrets.is_param(&method, name) {
+                secretize(&mut schema, &format!("{method}({name})"));
+                defs.table
+                    .entry(SECRET_DEF.to_string())
+                    .or_insert(serde_json::json!({"type": "string"}));
+            }
+            let mut ty = type_expr(defs, &hint, &schema, &origin_a);
             if !required && !ty.starts_with("Option<") {
                 ty = format!("Option<{ty}>");
             }
@@ -408,8 +537,14 @@ fn generate_types(defs: &Defs) -> (String, BTreeMap<String, String>) {
         // `PartialEq` on every generated type: the operator compares desired and observed
         // objects, and the `Params` structs derive it too.
         settings.map_typespace_settings(|s| s.with_required_trait(TypespaceTrait::PartialEq));
+        // typify keys replacements by the sanitized PascalCase name, not the definition name.
+        settings.with_replacement(
+            rust_name(SECRET_DEF),
+            "crate::secret::Secret",
+            std::iter::empty(),
+        );
         for name in fallbacks.keys() {
-            settings.with_replacement(name, "::serde_json::Value", std::iter::empty());
+            settings.with_replacement(rust_name(name), "::serde_json::Value", std::iter::empty());
         }
         let mut space = typify::TypeSpace::new(&settings);
         let items: Vec<(String, schemars08::schema::Schema)> = defs
@@ -427,6 +562,9 @@ fn generate_types(defs: &Defs) -> (String, BTreeMap<String, String>) {
             Ok(stream) => {
                 let file: syn::File = syn::parse2(stream).expect("typify output is a Rust file");
                 let mut src = prettyplease::unparse(&file);
+                if defs.table.contains_key(SECRET_DEF) {
+                    src.push_str("pub use crate::secret::Secret;\n");
+                }
                 for name in fallbacks.keys() {
                     src.push_str(&format!(
                         "/// Not generated: see GENERATED.md.\npub type {} = ::serde_json::Value;\n",
@@ -482,12 +620,18 @@ fn failing_in_isolation(
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for (name, schema) in &defs.table {
-        if already.contains_key(name) {
+        if already.contains_key(name) || name == SECRET_DEF {
             continue;
         }
         let mut settings = typify::TypeSpaceSettings::default();
-        for other in defs.table.keys().filter(|o| *o != name) {
-            settings.with_replacement(other, "::serde_json::Value", std::iter::empty());
+        // typify keys replacements by the sanitized PascalCase name, not the definition name.
+        settings.with_replacement(
+            rust_name(SECRET_DEF),
+            "crate::secret::Secret",
+            std::iter::empty(),
+        );
+        for other in defs.table.keys().filter(|o| *o != name && *o != SECRET_DEF) {
+            settings.with_replacement(rust_name(other), "::serde_json::Value", std::iter::empty());
         }
         let mut space = typify::TypeSpace::new(&settings);
         let parsed: schemars08::schema::Schema = serde_json::from_value(schema.clone())

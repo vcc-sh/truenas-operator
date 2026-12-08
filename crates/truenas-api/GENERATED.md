@@ -8,7 +8,7 @@ Written by `build.rs` from the vendored API dump; do not edit.
 | Methods | 748 |
 | Jobs | 98 |
 | Services (modules) | 117 |
-| Definitions | 987 |
+| Definitions | 988 |
 | Synthesized definitions | 219 |
 
 ## Renamed on conflict
