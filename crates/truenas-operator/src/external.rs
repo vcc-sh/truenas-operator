@@ -266,8 +266,8 @@ impl<K: Overlay> External for K {
             .ok_or_else(|| Error::Invalid(format!("{} objects cannot be deleted", K::SERVICE)))?;
         let mut params = vec![id_value::<K>(external)?];
         params.extend(options);
+        // Delete methods answer `true`, the id or `null`; absence is an ENOENT-style error.
         match call(cx, method, params, &mut NoBracket).await {
-            Ok(Value::Null) => Ok(Deletion::AlreadyGone),
             Ok(_) => Ok(Deletion::Deleted),
             Err(e) if is_gone(&e) => Ok(Deletion::AlreadyGone),
             Err(e) => Err(e),

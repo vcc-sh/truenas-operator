@@ -505,3 +505,41 @@ fn milestone_4_network_virt_and_apps_kinds_generate() {
     assert!(del.get("remove_ix_volumes").is_some(), "{del}");
     assert!(App::METHODS.create.unwrap().job && App::METHODS.delete.unwrap().job);
 }
+
+#[test]
+fn a_write_result_secret_is_redacted_from_status() {
+    // `api_key.create` answers with the entry plus the plaintext `key`; the create result is what
+    // the reconciler stores, so the result model's secrets are entry secrets too.
+    use truenas_operator::kinds::ApiKey;
+    assert!(
+        ApiKey::SECRET_ENTRY.contains(&"/key"),
+        "{:?}",
+        ApiKey::SECRET_ENTRY
+    );
+    let at = truenas_operator::reconcile::at_provider::<ApiKey>(json!({
+        "id": 3, "name": "k", "keyhash": "$pbkdf2…", "key": "3-plaintext"
+    }));
+    assert_ne!(at["key"], "3-plaintext", "{at}");
+    assert_ne!(at["keyhash"], "$pbkdf2…", "{at}");
+}
+
+#[test]
+fn full_update_kinds_and_milestone_4_compare_pins() {
+    use truenas_operator::{
+        kind::Mode,
+        kinds::{AlertService, CloudBackup, CloudSyncTask, MailSettings, Snapshot, UpsSettings},
+    };
+    // `mail.update`, `ups.update` and `alertservice.update` validate the whole body, so the
+    // whole desired body is sent, not the drifted fields.
+    const { assert!(MailSettings::UPDATE_FULL && UpsSettings::UPDATE_FULL && AlertService::UPDATE_FULL) };
+    const { assert!(!Dataset::UPDATE_FULL && !SshSettings::UPDATE_FULL) };
+    // A snapshot's create `name` is the short name while the entry's is `dataset@name`.
+    assert!(
+        Snapshot::IGNORE.contains(&"/name"),
+        "{:?}",
+        Snapshot::IGNORE
+    );
+    // The entry nests the credential object where the body takes its id.
+    assert!(CloudSyncTask::COMPARE.contains(&("/credentials", Mode::IdOf)));
+    assert!(CloudBackup::COMPARE.contains(&("/credentials", Mode::IdOf)));
+}

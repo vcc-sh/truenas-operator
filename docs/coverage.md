@@ -9,25 +9,25 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 | Services in the dump | 117 |
 | Kinds | 82 |
 | planned | 0 |
-| implemented | 68 |
-| verified | 14 |
+| implemented | 15 |
+| verified | 67 |
 
 ## `storage.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
 | `cloud_backup` | collection | `CloudBackup` | call |  | implemented |
-| `cloudsync` | collection | `CloudSyncTask` | call |  | implemented |
-| `cloudsync.credentials` | collection | `CloudCredential` | call |  | implemented |
+| `cloudsync` | collection | `CloudSyncTask` | call |  | verified |
+| `cloudsync.credentials` | collection | `CloudCredential` | call |  | verified |
 | `disk` | collection | `Disk` | call |  | implemented |
-| `keychaincredential` | collection | `KeychainCredential` | call |  | implemented |
+| `keychaincredential` | collection | `KeychainCredential` | call |  | verified |
 | `pool.dataset` | collection | `Dataset` | call | data-bearing | verified |
-| `pool.scrub` | collection | `ScrubTask` | call |  | implemented |
-| `pool.snapshot` | collection | `Snapshot` | call | data-bearing | implemented |
+| `pool.scrub` | collection | `ScrubTask` | call |  | verified |
+| `pool.snapshot` | collection | `Snapshot` | call | data-bearing | verified |
 | `pool.snapshottask` | collection | `SnapshotTask` | call |  | verified |
 | `replication` | collection | `ReplicationTask` | call |  | verified |
-| `replication.config` | singleton | `ReplicationSettings` | call |  | implemented |
-| `rsynctask` | collection | `RsyncTask` | call |  | implemented |
+| `replication.config` | singleton | `ReplicationSettings` | call |  | verified |
+| `rsynctask` | collection | `RsyncTask` | call |  | verified |
 
 ## `sharing.truenas.vcc.sh`
 
@@ -35,21 +35,21 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 |---|---|---|---|---|---|
 | `fc.fc_host` | collection | `FcHost` | call |  | implemented |
 | `fcport` | collection | `FcPort` | call |  | implemented |
-| `iscsi.auth` | collection | `IscsiAuth` | call |  | implemented |
-| `iscsi.extent` | collection | `IscsiExtent` | call | data-bearing | implemented |
-| `iscsi.global` | singleton | `IscsiGlobalSettings` | call |  | implemented |
-| `iscsi.initiator` | collection | `IscsiInitiator` | call |  | implemented |
-| `iscsi.portal` | collection | `IscsiPortal` | call |  | implemented |
-| `iscsi.target` | collection | `IscsiTarget` | call |  | implemented |
-| `iscsi.targetextent` | collection | `IscsiTargetExtent` | call |  | implemented |
+| `iscsi.auth` | collection | `IscsiAuth` | call |  | verified |
+| `iscsi.extent` | collection | `IscsiExtent` | call | data-bearing | verified |
+| `iscsi.global` | singleton | `IscsiGlobalSettings` | call |  | verified |
+| `iscsi.initiator` | collection | `IscsiInitiator` | call |  | verified |
+| `iscsi.portal` | collection | `IscsiPortal` | call |  | verified |
+| `iscsi.target` | collection | `IscsiTarget` | call |  | verified |
+| `iscsi.targetextent` | collection | `IscsiTargetExtent` | call |  | verified |
 | `nfs` | singleton | `NfsSettings` | call |  | verified |
-| `nvmet.global` | singleton | `NvmetGlobalSettings` | call |  | implemented |
-| `nvmet.host` | collection | `NvmetHost` | call |  | implemented |
-| `nvmet.host_subsys` | collection | `NvmetHostSubsystem` | call |  | implemented |
-| `nvmet.namespace` | collection | `NvmetNamespace` | call | data-bearing | implemented |
-| `nvmet.port` | collection | `NvmetPort` | call |  | implemented |
-| `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | implemented |
-| `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | implemented |
+| `nvmet.global` | singleton | `NvmetGlobalSettings` | call |  | verified |
+| `nvmet.host` | collection | `NvmetHost` | call |  | verified |
+| `nvmet.host_subsys` | collection | `NvmetHostSubsystem` | call |  | verified |
+| `nvmet.namespace` | collection | `NvmetNamespace` | call | data-bearing | verified |
+| `nvmet.port` | collection | `NvmetPort` | call |  | verified |
+| `nvmet.port_subsys` | collection | `NvmetPortSubsystem` | call |  | verified |
+| `nvmet.subsys` | collection | `NvmetSubsystem` | call |  | verified |
 | `sharing.nfs` | collection | `NfsShare` | call |  | verified |
 | `sharing.smb` | collection | `SmbShare` | call |  | verified |
 | `smb` | singleton | `SmbSettings` | call |  | verified |
@@ -58,60 +58,60 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `api_key` | collection | `ApiKey` | call |  | implemented |
-| `auth.twofactor` | singleton | `TwoFactorSettings` | call |  | implemented |
-| `filesystem.acltemplate` | collection | `AclTemplate` | call |  | implemented |
+| `api_key` | collection | `ApiKey` | call |  | verified |
+| `auth.twofactor` | singleton | `TwoFactorSettings` | call |  | verified |
+| `filesystem.acltemplate` | collection | `AclTemplate` | call |  | verified |
 | `group` | collection | `Group` | call |  | verified |
-| `privilege` | collection | `Privilege` | call |  | implemented |
+| `privilege` | collection | `Privilege` | call |  | verified |
 | `user` | collection | `User` | call |  | verified |
 
 ## `system.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | implemented |
-| `alertclasses` | singleton | `AlertClassesSettings` | call |  | implemented |
-| `alertservice` | collection | `AlertService` | call |  | implemented |
-| `audit` | singleton | `AuditSettings` | call |  | implemented |
-| `catalog` | singleton | `CatalogSettings` | call |  | implemented |
-| `certificate` | collection | `Certificate` | job |  | implemented |
+| `acme.dns.authenticator` | collection | `AcmeDnsAuthenticator` | call |  | verified |
+| `alertclasses` | singleton | `AlertClassesSettings` | call |  | verified |
+| `alertservice` | collection | `AlertService` | call |  | verified |
+| `audit` | singleton | `AuditSettings` | call |  | verified |
+| `catalog` | singleton | `CatalogSettings` | call |  | verified |
+| `certificate` | collection | `Certificate` | job |  | verified |
 | `cronjob` | collection | `CronTask` | call |  | verified |
 | `directoryservices` | singleton | `DirectoryServicesSettings` | job |  | implemented |
 | `failover` | singleton | `FailoverSettings` | call |  | implemented |
-| `initshutdownscript` | collection | `InitShutdownScript` | call |  | implemented |
+| `initshutdownscript` | collection | `InitShutdownScript` | call |  | verified |
 | `ipmi.lan` | collection | `IpmiLan` | call |  | implemented |
 | `jbof` | collection | `Jbof` | call |  | implemented |
-| `kerberos` | singleton | `KerberosSettings` | call |  | implemented |
+| `kerberos` | singleton | `KerberosSettings` | call |  | verified |
 | `kerberos.keytab` | collection | `KerberosKeytab` | call |  | implemented |
-| `kerberos.realm` | collection | `KerberosRealm` | call |  | implemented |
+| `kerberos.realm` | collection | `KerberosRealm` | call |  | verified |
 | `kmip` | singleton | `KmipSettings` | job |  | implemented |
-| `mail` | singleton | `MailSettings` | call |  | implemented |
-| `pool.resilver` | singleton | `ResilverSettings` | call |  | implemented |
-| `reporting` | singleton | `ReportingSettings` | call |  | implemented |
-| `reporting.exporters` | collection | `ReportingExporter` | call |  | implemented |
+| `mail` | singleton | `MailSettings` | call |  | verified |
+| `pool.resilver` | singleton | `ResilverSettings` | call |  | verified |
+| `reporting` | singleton | `ReportingSettings` | call |  | verified |
+| `reporting.exporters` | collection | `ReportingExporter` | call |  | verified |
 | `service` | collection | `SystemService` | call |  | verified |
-| `snmp` | singleton | `SnmpSettings` | call |  | implemented |
+| `snmp` | singleton | `SnmpSettings` | call |  | verified |
 | `ssh` | singleton | `SshSettings` | call |  | verified |
-| `support` | singleton | `SupportSettings` | call |  | implemented |
-| `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | implemented |
-| `system.general` | singleton | `SystemGeneralSettings` | call |  | implemented |
-| `system.ntpserver` | collection | `NtpServer` | call |  | implemented |
-| `system.security` | singleton | `SystemSecuritySettings` | job |  | implemented |
-| `systemdataset` | singleton | `SystemDatasetSettings` | job |  | implemented |
+| `support` | singleton | `SupportSettings` | call |  | verified |
+| `system.advanced` | singleton | `SystemAdvancedSettings` | call |  | verified |
+| `system.general` | singleton | `SystemGeneralSettings` | call |  | verified |
+| `system.ntpserver` | collection | `NtpServer` | call |  | verified |
+| `system.security` | singleton | `SystemSecuritySettings` | job |  | verified |
+| `systemdataset` | singleton | `SystemDatasetSettings` | job |  | verified |
 | `tn_connect` | singleton | `TrueNasConnectSettings` | call |  | implemented |
 | `truecommand` | singleton | `TrueCommandSettings` | call |  | implemented |
-| `tunable` | collection | `Tunable` | job |  | implemented |
-| `update` | singleton | `UpdateSettings` | call |  | implemented |
+| `tunable` | collection | `Tunable` | job |  | verified |
+| `update` | singleton | `UpdateSettings` | call |  | verified |
 | `ups` | singleton | `UpsSettings` | call |  | implemented |
 
 ## `network.truenas.vcc.sh`
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `ftp` | singleton | `FtpSettings` | call |  | implemented |
-| `interface` | collection | `Interface` | call |  | implemented (observe-only: an interface change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
-| `network.configuration` | singleton | `NetworkSettings` | call |  | implemented (observe-only: a hostname, gateway or nameserver change can cut the operator off from the box; it gets a design of its own) |
-| `staticroute` | collection | `StaticRoute` | call |  | implemented (observe-only: a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
+| `ftp` | singleton | `FtpSettings` | call |  | verified |
+| `interface` | collection | `Interface` | call |  | verified (observe-only: an interface change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
+| `network.configuration` | singleton | `NetworkSettings` | call |  | verified (observe-only: a hostname, gateway or nameserver change can cut the operator off from the box; it gets a design of its own) |
+| `staticroute` | collection | `StaticRoute` | call |  | verified (observe-only: a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own) |
 
 ## `virt.truenas.vcc.sh`
 
@@ -125,9 +125,9 @@ Written by `scripts/coverage.py` from the API dump (v25.10.5) and
 
 | Service | Shape | Kind | Writes | Data | Status |
 |---|---|---|---|---|---|
-| `app` | collection | `App` | job | data-bearing | implemented |
+| `app` | collection | `App` | job | data-bearing | verified |
 | `app.registry` | collection | `AppRegistry` | call |  | implemented |
-| `docker` | singleton | `DockerSettings` | job |  | implemented |
+| `docker` | singleton | `DockerSettings` | job |  | verified |
 
 ## Left out on purpose
 

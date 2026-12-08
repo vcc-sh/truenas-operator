@@ -338,6 +338,16 @@ fn create_only<K: Kind>(pointer: &str) -> bool {
         .any(|c| pointer == *c || pointer.starts_with(&format!("{c}/")))
 }
 
+/// The update body: the drifted top-level fields, or all of `forProvider` for a kind whose update
+/// method validates the whole body.
+pub fn body_for_update<K: Kind>(desired: &Value, drift: &[String]) -> Value {
+    if K::UPDATE_FULL {
+        desired.clone()
+    } else {
+        update_body(desired, drift)
+    }
+}
+
 /// An observed box object as `status.atProvider` may show it: secret fields redacted.
 pub fn at_provider<K: External>(observed: Value) -> Value {
     let mut observed = K::at_provider(observed);
@@ -602,7 +612,8 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result
             });
         }
         Step::Update { id, drift } => {
-            let updated = update_with_hooks::<K>(&cx, &id, update_body(&desired, &drift)).await?;
+            let updated =
+                update_with_hooks::<K>(&cx, &id, body_for_update::<K>(&desired, &drift)).await?;
             info!(external = %id, fields = ?drift, "updated");
             ctx.metrics
                 .external_action(K::kind(&()), ExternalAction::Update);
@@ -1159,6 +1170,21 @@ mod tests {
             vec!["/encryption_options/passphrase".to_string()]
         );
         assert!(unsendable_secrets::<Dataset>(&desired, &v2, &v2).is_empty());
+    }
+
+    #[test]
+    fn a_full_update_kind_sends_the_whole_desired_body() {
+        use crate::kinds::MailSettings;
+        let desired = json!({"fromemail": "nas@example.test", "fromname": "nas", "smtp": false});
+        let drift = vec!["/fromname".to_string()];
+        assert_eq!(
+            body_for_update::<SshSettings>(
+                &json!({"tcpport": 22, "passwordauth": false}),
+                &["/tcpport".to_string()]
+            ),
+            json!({"tcpport": 22})
+        );
+        assert_eq!(body_for_update::<MailSettings>(&desired, &drift), desired);
     }
 
     #[test]

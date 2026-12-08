@@ -174,6 +174,9 @@ struct KindEntry {
     /// Hooks run after a successful update: `ui-restart`, `service-reload:<service>`.
     #[serde(default)]
     after_update: Vec<String>,
+    /// The update method validates the whole body: send all of `forProvider` on every update.
+    #[serde(default)]
+    update_full: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -427,7 +430,7 @@ fn build_kind(
             "id-of" => Some("Mode::IdOf".to_string()),
             "custom" => Some("Mode::Custom".to_string()),
             other => match other.strip_prefix("normalized:") {
-                Some(n @ ("path" | "casefold" | "size")) => Some(format!(
+                Some(n @ ("path" | "casefold" | "size" | "san")) => Some(format!(
                     "Mode::Normalized(crate::kind::Normalizer::{})",
                     n.to_upper_camel_case()
                 )),
@@ -467,6 +470,22 @@ fn build_kind(
         &mut Vec::new(),
         &mut secret_entry,
     );
+    // A write's result is what the reconciler stores when it carries the identity, so the
+    // secrets of the create and update result models (`api_key.create` answers with the entry
+    // plus the plaintext key) are entry secrets too.
+    for m in [create, update].into_iter().flatten() {
+        let returns = &m["schemas"]["returns"];
+        let defs = returns["$defs"].as_object().unwrap_or(&EMPTY);
+        entry_secrets(
+            &returns["properties"]["result"],
+            None,
+            defs,
+            &secret_fields,
+            "",
+            &mut Vec::new(),
+            &mut secret_entry,
+        );
+    }
     secret_entry.sort();
     secret_entry.dedup();
 
@@ -1286,6 +1305,10 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
     s.push_str(&format!(
         "    const DATA_BEARING: bool = {};\n",
         k.data_bearing
+    ));
+    s.push_str(&format!(
+        "    const UPDATE_FULL: bool = {};\n",
+        k.update_full
     ));
     s.push_str(&format!(
         "    const ROLES: Roles = Roles {{ read: {}, create: {}, update: {}, delete: {} }};\n",

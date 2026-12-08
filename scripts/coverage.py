@@ -25,7 +25,7 @@ WRITES = ("create", "update", "delete", "config")
 REQUIRED = ("kind", "group", "plural", "short", "service", "identity", "entry", "status")
 STATUSES = ("planned", "implemented", "verified")
 IDENTITIES = ("name", "integer", "singleton", "custom")
-COMPARE_MODES = ("plain", "zfs-property", "id-of", "normalized:path", "normalized:casefold", "normalized:size", "custom")
+COMPARE_MODES = ("plain", "zfs-property", "id-of", "normalized:path", "normalized:casefold", "normalized:size", "normalized:san", "custom")
 
 
 def services_of(dump: dict) -> dict[str, dict[str, dict]]:

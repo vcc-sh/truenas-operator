@@ -28,6 +28,9 @@ one version.
 - Reconnect with jittered exponential backoff and a `ClientState` watch; calls made during an
   outage wait for the new connection; `call_with_retry` for calls that failed before running;
   at most 18 calls in flight per connection.
+- `truenas_api::datetime::DateTime` for every `format: date-time` field: the middleware encodes
+  timestamps as `{"$date": ms}`, which the generated `chrono` type refused, so every job wait
+  failed to decode `core.get_jobs` against a real box.
 - Prometheus metrics under `truenas_client_` (calls by method and outcome, duration, in-flight,
   reconnects, connected, jobs by final state, role rejections).
 - `spec` feature: the vendored dump at runtime, with `MethodSpec::validate` checking positional
@@ -74,3 +77,35 @@ one version.
   `UpToDate` condition when its Secret changes, never sent as an update the box would refuse.
 - The `ProviderConfig` tick keeps the shared client instead of closing it under in-flight
   reconciles; a `Dataset` is queried without its child tree (`query_extra` in the overlay).
+- The rest of the surface: all 68 remaining kinds are generated (storage and sharing: snapshots,
+  scrub, rsync, cloud sync and cloud backup tasks, cloud and keychain credentials, disks, iSCSI,
+  NVMe-oF and Fibre Channel; accounts and system: privileges, API keys, two-factor, ACL
+  templates, init scripts, NTP, every settings singleton, alert services, reporting exporters,
+  Kerberos, ACME DNS authenticators, tunables, certificates, JBOFs, IPMI; network, virt and
+  apps), and `App` is hand-written: a name, a compose file compared parsed, and a wanted state
+  reached with `app.start`/`app.stop`.
+- Observe-only kinds: `Interface`, `StaticRoute` and `NetworkSettings` admit
+  `managementPolicies: [Observe]` alone (the CRD enum says so) and a write is refused with
+  `Synced=False/ObserveOnly`; a change there can cut the operator off from the box.
+- After-update hooks: `SystemGeneralSettings` is followed by `system.general.ui_restart`; a
+  failed hook reports `Synced=False/HookFailed` and the update is not repeated.
+- A write result's secrets are entry secrets: the plaintext key `api_key.create` answers with
+  is redacted from `status.atProvider`. The mail password, UPS monitor password, Kerberos
+  keytab and the FTP/SFTP/WebDAV/MEGA cloud-credential passwords are listed as secrets; the
+  lint asks about `pwd` and a bare `pass`.
+- Lessons from the live suite on a real box: the client asks for `legacy_jobs: true` (otherwise a
+  job method blocks and answers with the result, and the id a restarted operator resumes from is
+  never seen); a delete that answers `null` is a success, absence is the `ENOENT`-style error;
+  an unordered list of objects matches on the desired fields, so a portal listener's box-added
+  `port` is not drift; `update_full` in the overlay (`MailSettings`, `UpsSettings`,
+  `AlertService`) sends the whole `forProvider` because those update methods validate every
+  required field each time; a `Snapshot` ignores the box's `dataset@name` name and the cloud
+  tasks compare `credentials` by id; a certificate's `san` matches with or without its `DNS:`
+  prefix (`normalized:san`) and an extent's `filesize` as a size. 67 of the 82 kinds are
+  `verified` in the coverage table; the 15 that stay `implemented` say why in the README.
+- A closed empty object inside a union (`EmptyDict`, the "nothing configured" member of
+  `MailSettings.oauth`) no longer makes the merged schema opaque, so the OAuth secret fields
+  keep their `…SecretRef` siblings.
+- A delete that takes one boolean (`iscsi.extent.delete`'s `remove`) is a boolean
+  `spec.deleteOptions`; `External::at_provider` lets a kind keep less than the whole entry in
+  status; the reference-kind watches are generated with `RefKind`.

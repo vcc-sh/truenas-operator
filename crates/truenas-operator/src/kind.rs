@@ -66,6 +66,9 @@ pub enum Normalizer {
     Casefold,
     /// Unit strings (`1G`, `512M`) and integers to bytes.
     Size,
+    /// A subject alternative name without its `DNS:`/`IP:`/`email:`/`URI:` type prefix (the box
+    /// returns `DNS:host` for a `san` written as `host`).
+    San,
 }
 
 /// A `…Ref`/`…Refs` sibling of a `forProvider` field.
@@ -134,6 +137,9 @@ pub trait Kind: Managed {
     const OBSERVE_ONLY: bool;
     /// Calls made, in order, after a successful update.
     const AFTER_UPDATE: &'static [Hook];
+    /// The update method validates the whole body (`mail.update` wants `fromemail` every time),
+    /// so an update sends all of `forProvider`, not the drifted fields alone.
+    const UPDATE_FULL: bool;
     /// Options sent as the second parameter of every query (`extra` is per-service: a dataset
     /// is read without its child tree).
     fn query_options() -> serde_json::Value {

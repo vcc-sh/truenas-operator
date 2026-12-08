@@ -4,7 +4,7 @@
 # vocabulary arrives with its implementation: `refs` (API field -> kind, or `{ kind, format }`;
 # `parent` prefixes `name` with the parent's external name), `secrets` (dotted body fields that
 # come from a `…SecretRef`), `unordered` (lists the box stores as sets), `ignore` (body fields
-# the entry never shows), `compare` (`zfs-property`, `id-of`, `normalized:path|casefold|size`,
+# the entry never shows), `compare` (`zfs-property`, `id-of`, `normalized:path|casefold|size|san`,
 # `custom`; ZFS properties are inferred), `match_by` (entry fields that identify an adopted
 # object) and `delete_options` (the delete method's options model, as a pin). An identity of
 # `custom` keeps the kind out of the generator; its code is hand-written. Groups become `<group>.truenas.vcc.sh`.
@@ -43,10 +43,10 @@ update   = "pool.snapshot.update"
 delete   = "pool.snapshot.delete"
 entry    = "PoolSnapshotEntry"
 data_bearing = true
-ignore   = ["exclude", "recursive", "vmware_sync"]
+ignore   = ["exclude", "recursive", "vmware_sync", "name"]
 refs     = { dataset = "Dataset" }
 delete_options = "PoolSnapshotDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SnapshotTask"
@@ -76,7 +76,7 @@ update   = "pool.scrub.update"
 delete   = "pool.scrub.delete"
 entry    = "PoolScrubEntry"
 match_by = ["pool"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ReplicationTask"
@@ -105,7 +105,7 @@ identity = { kind = "singleton" }
 config   = "replication.config.config"
 update   = "replication.config.update"
 entry    = "ReplicationConfigEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "RsyncTask"
@@ -120,7 +120,7 @@ delete   = "rsynctask.delete"
 entry    = "RsyncTaskEntry"
 ignore   = ["ssh_keyscan", "validate_rpath"]
 unordered = ["extra"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "CloudSyncTask"
@@ -135,9 +135,10 @@ delete   = "cloudsync.delete"
 entry    = "CloudSyncEntry"
 secrets  = ["encryption_password", "encryption_salt"]
 refs     = { credentials = "CloudCredential" }
+compare  = { credentials = "id-of" }
 unordered = ["include", "exclude"]
 match_by = ["description"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "CloudCredential"
@@ -152,7 +153,7 @@ delete   = "cloudsync.credentials.delete"
 entry    = "CredentialsEntry"
 secrets  = ["provider.application_credential_secret", "provider.auth_token", "provider.client_secret", "provider.key", "provider.pass", "provider.secret_access_key", "provider.service_account_credentials", "provider.token"]
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "CloudBackup"
@@ -167,6 +168,7 @@ delete   = "cloud_backup.delete"
 entry    = "CloudBackupEntry"
 secrets  = ["password"]
 refs     = { credentials = "CloudCredential" }
+compare  = { credentials = "id-of" }
 ignore   = ["absolute_paths"]
 match_by = ["description"]
 status   = "implemented"
@@ -185,7 +187,7 @@ entry    = "KeychainCredentialEntry"
 secrets  = ["attributes.private_key"]
 delete_options = "KeychainCredentialDeleteOptions"
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Disk"
@@ -246,7 +248,7 @@ delete   = "iscsi.target.delete"
 entry    = "iSCSITargetEntry"
 unordered = ["groups", "auth_networks"]
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiExtent"
@@ -260,8 +262,9 @@ update   = "iscsi.extent.update"
 delete   = "iscsi.extent.delete"
 entry    = "iSCSITargetExtentEntry"
 data_bearing = true
+compare  = { filesize = "normalized:size" }
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiTargetExtent"
@@ -276,7 +279,7 @@ delete   = "iscsi.targetextent.delete"
 entry    = "iSCSITargetToExtentEntry"
 refs     = { target = "IscsiTarget", extent = "IscsiExtent" }
 match_by = ["target", "extent"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiPortal"
@@ -291,7 +294,7 @@ delete   = "iscsi.portal.delete"
 entry    = "ISCSIPortalEntry"
 unordered = ["listen"]
 match_by = ["comment"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiInitiator"
@@ -306,7 +309,7 @@ delete   = "iscsi.initiator.delete"
 entry    = "iSCSITargetAuthorizedInitiatorEntry"
 unordered = ["initiators"]
 match_by = ["comment"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiAuth"
@@ -321,7 +324,7 @@ delete   = "iscsi.auth.delete"
 entry    = "iSCSITargetAuthCredentialEntry"
 secrets  = ["secret", "peersecret"]
 match_by = ["tag"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "IscsiGlobalSettings"
@@ -334,7 +337,7 @@ config   = "iscsi.global.config"
 update   = "iscsi.global.update"
 entry    = "ISCSIGlobalEntry"
 unordered = ["isns_servers"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetSubsystem"
@@ -349,7 +352,7 @@ delete   = "nvmet.subsys.delete"
 entry    = "NVMetSubsysEntry"
 delete_options = "NVMetSubsysDeleteOptions"
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetPort"
@@ -364,7 +367,7 @@ delete   = "nvmet.port.delete"
 entry    = "NVMetPortEntry"
 delete_options = "NVMetPortDeleteOptions"
 match_by = ["addr_trtype", "addr_traddr", "addr_trsvcid"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetHost"
@@ -380,7 +383,7 @@ entry    = "NVMetHostEntry"
 secrets  = ["dhchap_key", "dhchap_ctrl_key"]
 delete_options = "NVMetHostDeleteOptions"
 match_by = ["hostnqn"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetNamespace"
@@ -397,7 +400,7 @@ data_bearing = true
 ignore   = ["subsys_id"]
 refs     = { subsys_id = "NvmetSubsystem" }
 delete_options = "NVMetNamespaceDeleteOptions"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetHostSubsystem"
@@ -412,7 +415,7 @@ delete   = "nvmet.host_subsys.delete"
 entry    = "NVMetHostSubsysEntry"
 ignore   = ["host_id", "subsys_id"]
 refs     = { host_id = "NvmetHost", subsys_id = "NvmetSubsystem" }
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetPortSubsystem"
@@ -427,7 +430,7 @@ delete   = "nvmet.port_subsys.delete"
 entry    = "NVMetPortSubsysEntry"
 ignore   = ["port_id", "subsys_id"]
 refs     = { port_id = "NvmetPort", subsys_id = "NvmetSubsystem" }
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NvmetGlobalSettings"
@@ -439,7 +442,7 @@ identity = { kind = "singleton" }
 config   = "nvmet.global.config"
 update   = "nvmet.global.update"
 entry    = "NVMetGlobalEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "FcPort"
@@ -548,7 +551,7 @@ delete   = "privilege.delete"
 entry    = "PrivilegeEntry"
 unordered = ["local_groups", "ds_groups", "roles"]
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ApiKey"
@@ -562,7 +565,7 @@ update   = "api_key.update"
 delete   = "api_key.delete"
 entry    = "ApiKeyEntry"
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "TwoFactorSettings"
@@ -575,7 +578,7 @@ config   = "auth.twofactor.config"
 update   = "auth.twofactor.update"
 entry    = "TwoFactorAuthEntry"
 unordered = ["services"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "AclTemplate"
@@ -589,7 +592,7 @@ update   = "filesystem.acltemplate.update"
 delete   = "filesystem.acltemplate.delete"
 entry    = "ACLTemplateEntry"
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 # --- system ------------------------------------------------------------------------
 
@@ -619,7 +622,7 @@ update   = "initshutdownscript.update"
 delete   = "initshutdownscript.delete"
 entry    = "InitShutdownScriptEntry"
 match_by = ["comment"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NtpServer"
@@ -634,7 +637,7 @@ delete   = "system.ntpserver.delete"
 entry    = "NTPServerEntry"
 ignore   = ["force"]
 match_by = ["address"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SystemGeneralSettings"
@@ -649,7 +652,7 @@ entry    = "SystemGeneralEntry"
 ignore   = ["rollback_timeout", "ui_restart_delay"]
 unordered = ["ui_httpsprotocols", "ui_address", "ui_v6address", "ui_allowlist"]
 after_update = ["ui-restart"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SystemAdvancedSettings"
@@ -663,7 +666,7 @@ update   = "system.advanced.update"
 entry    = "SystemAdvancedEntry"
 secrets  = ["sed_passwd"]
 unordered = ["syslogservers"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SystemSecuritySettings"
@@ -675,7 +678,7 @@ identity = { kind = "singleton" }
 config   = "system.security.config"
 update   = "system.security.update"
 entry    = "SystemSecurityEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SystemDatasetSettings"
@@ -688,7 +691,7 @@ config   = "systemdataset.config"
 update   = "systemdataset.update"
 entry    = "SystemDatasetEntry"
 ignore   = ["pool_exclude"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SshSettings"
@@ -714,7 +717,8 @@ config   = "mail.config"
 update   = "mail.update"
 entry    = "MailEntry"
 secrets  = ["pass", "oauth.client_secret", "oauth.refresh_token"]
-status   = "implemented"
+update_full = true
+status   = "verified"
 
 [[kind]]
 kind     = "AlertService"
@@ -729,7 +733,8 @@ delete   = "alertservice.delete"
 entry    = "AlertServiceEntry"
 secrets  = ["attributes.api_key", "attributes.aws_secret_access_key", "attributes.bot_token", "attributes.password", "attributes.service_key", "attributes.url"]
 match_by = ["name"]
-status   = "implemented"
+update_full = true
+status   = "verified"
 
 [[kind]]
 kind     = "AlertClassesSettings"
@@ -741,7 +746,7 @@ identity = { kind = "singleton" }
 config   = "alertclasses.config"
 update   = "alertclasses.update"
 entry    = "AlertClassesEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SnmpSettings"
@@ -754,7 +759,7 @@ config   = "snmp.config"
 update   = "snmp.update"
 entry    = "SNMPEntry"
 secrets  = ["v3_password", "v3_privpassphrase"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "UpsSettings"
@@ -767,6 +772,7 @@ config   = "ups.config"
 update   = "ups.update"
 entry    = "UPSEntry"
 secrets  = ["monpwd"]
+update_full = true
 status   = "implemented"
 
 [[kind]]
@@ -779,7 +785,7 @@ identity = { kind = "singleton" }
 config   = "support.config"
 update   = "support.update"
 entry    = "SupportEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "UpdateSettings"
@@ -791,7 +797,7 @@ identity = { kind = "singleton" }
 config   = "update.config"
 update   = "update.update"
 entry    = "UpdateEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "AuditSettings"
@@ -803,7 +809,7 @@ identity = { kind = "singleton" }
 config   = "audit.config"
 update   = "audit.update"
 entry    = "AuditEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ReportingSettings"
@@ -815,7 +821,7 @@ identity = { kind = "singleton" }
 config   = "reporting.config"
 update   = "reporting.update"
 entry    = "ReportingEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ReportingExporter"
@@ -829,7 +835,7 @@ update   = "reporting.exporters.update"
 delete   = "reporting.exporters.delete"
 entry    = "ReportingExportsEntry"
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "SystemService"
@@ -893,7 +899,7 @@ delete   = "kerberos.realm.delete"
 entry    = "KerberosRealmEntry"
 unordered = ["kdc", "admin_server", "kpasswd_server"]
 match_by = ["realm"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "KerberosKeytab"
@@ -920,7 +926,7 @@ identity = { kind = "singleton" }
 config   = "kerberos.config"
 update   = "kerberos.update"
 entry    = "KerberosEntry"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "AcmeDnsAuthenticator"
@@ -935,7 +941,7 @@ delete   = "acme.dns.authenticator.delete"
 entry    = "DNSAuthenticatorEntry"
 secrets  = ["attributes.api_key", "attributes.api_token", "attributes.application_key", "attributes.application_secret", "attributes.consumer_key", "attributes.digitalocean_token", "attributes.secret_access_key"]
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "CatalogSettings"
@@ -948,7 +954,7 @@ config   = "catalog.config"
 update   = "catalog.update"
 entry    = "CatalogEntry"
 unordered = ["preferred_trains"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "ResilverSettings"
@@ -961,7 +967,7 @@ config   = "pool.resilver.config"
 update   = "pool.resilver.update"
 entry    = "PoolResilverEntry"
 unordered = ["weekday"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Tunable"
@@ -975,7 +981,7 @@ update   = "tunable.update"
 delete   = "tunable.delete"
 entry    = "TunableEntry"
 match_by = ["type", "var"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "Certificate"
@@ -989,9 +995,10 @@ update   = "certificate.update"
 delete   = "certificate.delete"
 entry    = "CertificateEntry"
 secrets  = ["privatekey", "passphrase"]
-ignore   = ["acme_directory_uri", "cert_extensions", "create_type", "csr_id", "dns_mapping", "ec_curve", "tos"]
+ignore   = ["acme_directory_uri", "cert_extensions", "create_type", "csr_id", "digest_algorithm", "dns_mapping", "ec_curve", "tos"]
+compare  = { san = "normalized:san" }
 match_by = ["name"]
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "DirectoryServicesSettings"
@@ -1063,7 +1070,7 @@ delete   = "interface.delete"
 entry    = "InterfaceEntry"
 match_by = ["name"]
 observe_only = "an interface change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "StaticRoute"
@@ -1078,7 +1085,7 @@ delete   = "staticroute.delete"
 entry    = "StaticRouteEntry"
 match_by = ["destination"]
 observe_only = "a route change needs interface.commit and interface.checkin, which can cut the operator off from the box; it gets a design of its own"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "NetworkSettings"
@@ -1092,7 +1099,7 @@ update   = "network.configuration.update"
 entry    = "NetworkConfigurationEntry"
 unordered = ["domains"]
 observe_only = "a hostname, gateway or nameserver change can cut the operator off from the box; it gets a design of its own"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "FtpSettings"
@@ -1104,7 +1111,7 @@ identity = { kind = "singleton" }
 config   = "ftp.config"
 update   = "ftp.update"
 entry    = "FTPEntry"
-status   = "implemented"
+status   = "verified"
 
 # --- apps --------------------------------------------------------------------------
 
@@ -1121,7 +1128,7 @@ delete   = "app.delete"
 entry    = "AppEntry"
 data_bearing = true
 delete_options = "AppDelete"
-status   = "implemented"
+status   = "verified"
 
 [[kind]]
 kind     = "AppRegistry"
@@ -1150,7 +1157,7 @@ update   = "docker.update"
 entry    = "DockerEntry"
 ignore   = ["migrate_applications"]
 unordered = ["address_pools", "secure_registry_mirrors", "insecure_registry_mirrors"]
-status   = "implemented"
+status   = "verified"
 
 # --- virt --------------------------------------------------------------------------
 

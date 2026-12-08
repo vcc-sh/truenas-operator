@@ -168,9 +168,18 @@ fn normalize(value: &Value, normalizer: Normalizer) -> Value {
             Normalizer::Path => Value::String(normalize_path(s)),
             Normalizer::Casefold => Value::String(s.to_lowercase()),
             Normalizer::Size => parse_size(s).map_or_else(|| value.clone(), Value::from),
+            Normalizer::San => Value::String(normalize_san(s)),
         },
         other => other.clone(),
     }
+}
+
+fn normalize_san(s: &str) -> String {
+    ["DNS:", "IP:", "email:", "URI:"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+        .unwrap_or(s)
+        .to_string()
 }
 
 fn normalize_path(s: &str) -> String {
@@ -220,11 +229,20 @@ fn equal_lists_or_leaves(desired: &Value, observed: &Value, unordered: bool) -> 
                 return false;
             }
             if unordered {
-                let mut w: Vec<String> = want.iter().map(Value::to_string).collect();
-                let mut h: Vec<String> = have.iter().map(Value::to_string).collect();
-                w.sort();
-                h.sort();
-                w == h
+                // Every desired item matches a distinct observed one, by the same rule as an
+                // ordered item (an object matches on the desired fields: the box adds defaults
+                // such as a portal listener's `port`).
+                let mut used = vec![false; have.len()];
+                want.iter().all(|d| {
+                    have.iter().zip(used.iter_mut()).any(|(o, taken)| {
+                        if !*taken && equal_lists_or_leaves(d, o, false) {
+                            *taken = true;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                })
             } else {
                 want.iter()
                     .zip(have)
@@ -424,6 +442,32 @@ mod tests {
             ),
             ["/group"]
         );
+    }
+
+    #[test]
+    fn san_entries_match_without_their_type_prefix() {
+        // `certificate.query` returns `DNS:host` for a `san` of `host`; a user may write either.
+        let desired = json!({ "san": ["tnop.example.test", "IP:192.0.2.10"] });
+        let observed = json!({ "san": ["DNS:tnop.example.test", "IP:192.0.2.10"] });
+        let m = mode("san", Mode::Normalized(Normalizer::San));
+        assert!(diff(&desired, &observed, &m).is_empty());
+        let other = json!({ "san": ["DNS:other.example.test", "IP:192.0.2.10"] });
+        assert_eq!(diff(&desired, &other, &m), vec!["/san".to_string()]);
+    }
+
+    #[test]
+    fn unordered_object_items_match_on_the_desired_fields() {
+        // `iscsi.portal.create` takes `listen: [{ip}]` and the entry adds `port` to each item.
+        let desired = json!({"listen": [{"ip": "0.0.0.0"}, {"ip": "::"}]});
+        let observed =
+            json!({"listen": [{"ip": "::", "port": 3260}, {"ip": "0.0.0.0", "port": 3260}]});
+        assert!(diff(&desired, &observed, &unordered("listen")).is_empty());
+        let other =
+            json!({"listen": [{"ip": "::", "port": 3260}, {"ip": "10.0.0.1", "port": 3260}]});
+        assert_eq!(diff(&desired, &other, &unordered("listen")), ["/listen"]);
+        // A desired item may match only one observed item: two of the same want two.
+        let doubled = json!({"listen": [{"ip": "::"}, {"ip": "::"}]});
+        assert_eq!(diff(&doubled, &observed, &unordered("listen")), ["/listen"]);
     }
 
     #[test]

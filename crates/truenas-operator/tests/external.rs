@@ -244,9 +244,10 @@ async fn delete_passes_options_verbatim_and_maps_absence() {
         params(&m, "pool.dataset.delete")[1],
         vec![json!("tank/gone")]
     );
+    // `kerberos.realm.delete` and friends answer `null` on success; absence is an ENOENT error.
     assert_eq!(
         Dataset::delete(&cx, "tank/null", None).await.unwrap(),
-        Deletion::AlreadyGone
+        Deletion::Deleted
     );
 }
 

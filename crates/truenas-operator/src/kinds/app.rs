@@ -135,6 +135,7 @@ impl Kind for App {
     const CREATE_ONLY: &'static [&'static str] = &["/name"];
     const OBSERVE_ONLY: bool = false;
     const AFTER_UPDATE: &'static [Hook] = &[];
+    const UPDATE_FULL: bool = false;
     const REFS: &'static [Ref] = &[];
     const PARENT: Option<RefKind> = None;
     const DATA_BEARING: bool = true;
