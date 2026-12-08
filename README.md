@@ -1,0 +1,41 @@
+# truenas-operator
+
+[![CI](https://github.com/vcc-sh/truenas-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/vcc-sh/truenas-operator/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/vcc-sh/truenas-operator)](LICENSE)
+
+**Manage a TrueNAS system from Kubernetes.** Datasets, snapshot and replication tasks, shares,
+users, cron tasks, services and their settings become custom resources: declared in YAML,
+reviewed in pull requests, applied with `kubectl` or Argo CD or Flux, and kept in line with the
+box by an operator that notices drift. Actions that are not state (a scrub, a replication run)
+are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
+
+**Status: pre-alpha, nothing to install yet.** The project is built in milestones, in the open.
+The first one generates a typed Rust client for the whole API from the middleware's own API
+dump and catalogues the resource surface; `docs/coverage.md` lists every API service, which
+resource kind covers it, and how far along it is. That table is the honest status of the
+project at any moment.
+
+Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
+crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource
+conventions, with `deletionPolicy: Orphan` as the default so nothing on the box is removed
+unless a resource asks for it.
+
+Targets the versioned JSON-RPC 2.0 API introduced in TrueNAS 25.04; the first pinned version is
+v25.10.5.
+
+Unofficial. Not affiliated with or endorsed by iXsystems, Inc. "TrueNAS" is a trademark of
+iXsystems, Inc.
+
+## Repository
+
+| Path | What |
+|---|---|
+| `crates/truenas-api` | Generated types and operations over a hand-written JSON-RPC transport |
+| `docs/coverage.md` | The resource surface and its status (generated) |
+
+`truenasctl` and the operator crate arrive in the following milestones. See `AGENTS.md` for
+how to work in the repository.
+
+## License
+
+Apache-2.0.

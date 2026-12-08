@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+# exporter output: a TrueNAS configuration dump belongs in a private repository, never here
+/export/
+.idea/
+/dist/

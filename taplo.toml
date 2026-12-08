@@ -1,0 +1,15 @@
+include = ["**/*.toml"]
+exclude = ["target/**", "**/worktrees/**"]
+
+[formatting]
+column_width          = 100
+array_auto_expand     = true
+array_auto_collapse   = true
+array_trailing_comma  = true
+compact_inline_tables = false
+align_entries         = true
+align_comments        = true
+allowed_blank_lines   = 1
+trailing_newline      = true
+reorder_keys          = false
+reorder_arrays        = false
