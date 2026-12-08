@@ -1,0 +1,173 @@
+{
+ "version": "v0.0.0-fixture",
+ "version_title": "fixture",
+ "methods": [
+  {
+   "name": "core.ping",
+   "roles": [],
+   "doc": "Utility method which just returns \"pong\".",
+   "schemas": {
+    "accepts": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    },
+    "returns": {
+     "type": "object",
+     "properties": {
+      "result": {
+       "const": "pong",
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ]
+    }
+   },
+   "removed_in": null,
+   "job": false,
+   "input_pipes": null,
+   "output_pipes": null,
+   "check_pipes": null
+  },
+  {
+   "name": "svc.one.query",
+   "roles": [
+    "READONLY_ADMIN"
+   ],
+   "doc": "Query with two optional trailing parameters.",
+   "schemas": {
+    "accepts": {
+     "type": "object",
+     "properties": {
+      "filters": {
+       "type": "array",
+       "items": {},
+       "title": "Filters"
+      },
+      "options": {
+       "$ref": "#/$defs/Opt"
+      }
+     },
+     "required": [],
+     "$defs": {
+      "Opt": {
+       "type": "object",
+       "properties": {
+        "limit": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "limit"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "returns": {
+     "type": "object",
+     "properties": {
+      "result": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Entry"
+       }
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "$defs": {
+      "Entry": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     }
+    }
+   },
+   "removed_in": null,
+   "job": false,
+   "input_pipes": null,
+   "output_pipes": null,
+   "check_pipes": null
+  },
+  {
+   "name": "svc.two.create",
+   "roles": [
+    "SVC_WRITE"
+   ],
+   "doc": "Takes an Opt that differs in shape from svc.one's.",
+   "schemas": {
+    "accepts": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "options": {
+       "$ref": "#/$defs/Opt"
+      }
+     },
+     "required": [
+      "id",
+      "options"
+     ],
+     "$defs": {
+      "Opt": {
+       "type": "object",
+       "properties": {
+        "purpose": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "purpose"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "returns": {
+     "type": "object",
+     "properties": {
+      "result": {
+       "$ref": "#/$defs/Broken"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "$defs": {
+      "Broken": {
+       "type": "string",
+       "enum": [
+        1,
+        2
+       ]
+      }
+     }
+    }
+   },
+   "removed_in": null,
+   "job": true,
+   "input_pipes": null,
+   "output_pipes": null,
+   "check_pipes": null
+  }
+ ],
+ "events": []
+}
