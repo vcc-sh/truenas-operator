@@ -55,7 +55,9 @@ pub fn prepare(args: &CallArgs) -> Result<Prepared> {
             ),
         },
     };
-    let method = Spec::vendored().method(&args.method);
+    let spec = Spec::vendored()
+        .map_err(|e| anyhow::anyhow!("the built-in API document does not parse: {e}"))?;
+    let method = spec.method(&args.method);
     let Some(method) = method else {
         if args.no_validate {
             return Ok(Prepared {

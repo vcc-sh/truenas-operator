@@ -6,12 +6,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use super::Client;
+use super::{Client, ClientState};
 use crate::{
     error::{Error, Result},
     job::{Job, JobId, JobState},
     operation::{Operation, Positional},
-    protocol::CollectionUpdate,
+    protocol::{CollectionUpdate, UpdateKind},
 };
 
 const GET_JOBS: &str = "core.get_jobs";
@@ -79,8 +79,10 @@ impl Client {
                 method: O::METHOD.to_string(),
             });
         }
-        let value = self.call_raw(O::METHOD, positional::<O>(&params)?).await?;
-        decode::<O::Result>(O::METHOD, value)
+        self.call_decoded(O::METHOD, positional::<O>(&params)?, |v| {
+            decode::<O::Result>(O::METHOD, v)
+        })
+        .await
     }
 
     /// Submit a job method and get a handle to wait on.
@@ -94,8 +96,11 @@ impl Client {
                 O::METHOD
             )));
         }
-        let value = self.call_raw(O::METHOD, positional::<O>(&params)?).await?;
-        let id: JobId = decode(O::METHOD, value)?;
+        let id: JobId = self
+            .call_decoded(O::METHOD, positional::<O>(&params)?, |v| {
+                decode(O::METHOD, v)
+            })
+            .await?;
         Ok(JobHandle {
             client: self.clone(),
             id,
@@ -131,8 +136,10 @@ impl Client {
 
     /// The jobs matching `filters` (`[["state", "=", "RUNNING"]]`; empty for all).
     pub async fn jobs(&self, filters: Vec<Value>) -> Result<Vec<Job>> {
-        let value = self.call_raw(GET_JOBS, vec![Value::Array(filters)]).await?;
-        decode(GET_JOBS, value)
+        self.call_decoded(GET_JOBS, vec![Value::Array(filters)], |v| {
+            decode(GET_JOBS, v)
+        })
+        .await
     }
 
     /// Abort a running job.
@@ -175,12 +182,10 @@ impl Client {
     ) -> Result<T> {
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
         // Subscribe before the snapshot so a terminal event between the two is not missed.
-        let mut events = self.events().await?;
-        let job = self.job(id).await?;
-        if let Some(done) = settle::<T>(&job_value(&job)?, id)? {
+        let mut events = self.events_when_connected(id, deadline).await?;
+        if let Some(done) = self.snapshot::<T>(id, progress).await? {
             return done;
         }
-        report(progress, &job_value(&job)?);
         loop {
             let next = match deadline {
                 Some(d) => match tokio::time::timeout_at(d, events.recv()).await {
@@ -190,29 +195,111 @@ impl Client {
                 None => events.recv().await,
             };
             match next {
-                Ok(update) => {
-                    let Some(fields) = fields_for(&update, id) else {
-                        continue;
-                    };
-                    report(progress, &fields);
-                    if let Some(done) = settle::<T>(&fields, id)? {
-                        return done;
+                Ok(update) => match about(&update, id) {
+                    About::Fields(fields) => {
+                        report(progress, &fields);
+                        if let Some(done) = settle::<T>(&fields, id)? {
+                            return done;
+                        }
                     }
-                }
+                    // The box pruned the job (or finished and dropped it): the snapshot says
+                    // which, `JobGone` when it is simply not there any more.
+                    About::Removed => {
+                        if let Some(done) = self.snapshot::<T>(id, progress).await? {
+                            return done;
+                        }
+                    }
+                    About::Other => {}
+                },
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     // Events were dropped; the snapshot is the truth again.
-                    let job = self.job(id).await?;
-                    if let Some(done) = settle::<T>(&job_value(&job)?, id)? {
+                    if let Some(done) = self.snapshot::<T>(id, progress).await? {
                         return done;
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => {
-                    return Err(Error::Disconnected {
-                        method: format!("wait for job {id}"),
-                    });
+                    // The connection went; the job did not. Subscribe on the next one and
+                    // re-read the job, which may have finished (or vanished) meanwhile.
+                    events = self.events_when_connected(id, deadline).await?;
+                    if let Some(done) = self.snapshot::<T>(id, progress).await? {
+                        return done;
+                    }
                 }
             }
         }
+    }
+
+    /// Re-read the job: its outcome if it is terminal, else its progress.
+    async fn snapshot<T: DeserializeOwned>(
+        &self,
+        id: JobId,
+        progress: Option<&watch::Sender<Option<JobProgress>>>,
+    ) -> Result<Option<Result<T>>> {
+        let job = job_value(&self.job(id).await?)?;
+        if let Some(done) = settle::<T>(&job, id)? {
+            return Ok(Some(done));
+        }
+        report(progress, &job);
+        Ok(None)
+    }
+
+    /// An event receiver on the current connection, waiting through a reconnect.
+    ///
+    /// # Errors
+    /// `Closed` once the client is closed; `JobTimeout` when `deadline` passes first.
+    async fn events_when_connected(
+        &self,
+        id: JobId,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<broadcast::Receiver<CollectionUpdate>> {
+        let mut state = self.state();
+        loop {
+            match *state.borrow_and_update() {
+                ClientState::Connected => match self.events().await {
+                    Ok(events) => return Ok(events),
+                    // Lost again between the state read and the subscribe.
+                    Err(Error::NotConnected { .. }) => {}
+                    Err(e) => return Err(e),
+                },
+                ClientState::Connecting => {}
+                ClientState::Closed => return Err(self.inner.closed_error("wait for job")),
+            }
+            let changed = match deadline {
+                Some(d) => tokio::time::timeout_at(d, state.changed())
+                    .await
+                    .map_err(|_| Error::JobTimeout(id))?,
+                None => state.changed().await,
+            };
+            if changed.is_err() {
+                return Err(self.inner.closed_error("wait for job"));
+            }
+        }
+    }
+}
+
+/// What an event says about job `id`.
+enum About {
+    Fields(Value),
+    Removed,
+    Other,
+}
+
+fn about(update: &CollectionUpdate, id: JobId) -> About {
+    if update.collection != JOBS_COLLECTION {
+        return About::Other;
+    }
+    match update.msg {
+        UpdateKind::Removed => {
+            if update.id.as_ref().and_then(Value::as_i64) == Some(id.0) {
+                About::Removed
+            } else {
+                About::Other
+            }
+        }
+        UpdateKind::Added | UpdateKind::Changed => match &update.fields {
+            Some(fields) if fields["id"].as_i64() == Some(id.0) => About::Fields(fields.clone()),
+            _ => About::Other,
+        },
     }
 }
 
@@ -245,15 +332,6 @@ fn job_value(job: &Job) -> Result<Value> {
         method: GET_JOBS.to_string(),
         source,
     })
-}
-
-/// The `fields` of an update about job `id`, if that is what the update is.
-fn fields_for(update: &CollectionUpdate, id: JobId) -> Option<Value> {
-    if update.collection != JOBS_COLLECTION {
-        return None;
-    }
-    let fields = update.fields.clone()?;
-    (fields["id"].as_i64() == Some(id.0)).then_some(fields)
 }
 
 fn report(progress: Option<&watch::Sender<Option<JobProgress>>>, fields: &Value) {

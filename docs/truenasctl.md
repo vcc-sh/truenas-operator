@@ -123,7 +123,7 @@ truenasctl jobs logs 1234                # the job's log excerpt
 | 2 | The box answered the call with an error (`EINVAL`, `ENOENT`, ...); the message is on stderr |
 | 3 | The job ended failed or aborted, vanished from the box, or did not finish |
 | 4 | The API key's roles do not allow the call |
-| 5 | The box is unreachable, closed the connection, or does not serve API v25.10.5 |
+| 5 | The box is unreachable, closed the connection, dropped the client (key refused on reconnect), or does not serve API v25.10.5 |
 
 Every error is one line on stderr starting with `truenasctl:`; `--output` never changes
 stderr. Set `RUST_LOG=debug` for the client's own log (connection events, retries); the API key

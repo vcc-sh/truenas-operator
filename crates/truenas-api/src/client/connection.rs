@@ -1,46 +1,66 @@
 //! One WebSocket connection: a task that owns the socket, sends requests, routes replies to
 //! their callers by id, fans notifications out, and keeps the connection alive with pings.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use futures::{SinkExt, StreamExt};
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::{
+    sync::{broadcast, mpsc, oneshot, watch},
+    time::Instant,
+};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
     tungstenite::{self, Message, client::IntoClientRequest, http::StatusCode},
 };
 
 use crate::{
-    error::{Error, Result},
+    error::Error,
     protocol::{CollectionUpdate, ErrorFrame, Incoming, Notification, NotificationMethod, Request},
 };
 
 /// How many `core.ping`s may go unanswered before the connection is treated as dead.
-const MAX_UNANSWERED_PINGS: u32 = 2;
+const MAX_UNANSWERED_PINGS: usize = 2;
 const PING_METHOD: &str = "core.ping";
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// What a waiting caller hears back.
+enum Delivery {
+    Reply(Result<Value, Box<ErrorFrame>>),
+    /// The frame never left this process: the socket failed before or during the write.
+    NotSent,
+}
 
 /// What the task does with an outgoing message.
 enum Outgoing {
     Call {
         request: Request,
-        reply: oneshot::Sender<std::result::Result<Value, Box<ErrorFrame>>>,
+        reply: oneshot::Sender<Delivery>,
     },
     /// The caller stopped waiting; a reply for this id is dropped on arrival.
     Cancel(String),
     Close,
 }
 
+/// Why a request produced no result.
+pub(crate) enum RequestFailure {
+    /// Nothing reached the box; the call is safe to send again on another connection.
+    NotSent,
+    Failed(Error),
+}
+
 /// Why the connection task stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Closed {
-    /// `close()` was called.
+    /// `close()` was called or every handle on the connection was dropped.
     Requested,
     /// The server closed the socket or the transport failed.
     Lost,
-    /// Too many pings went unanswered.
+    /// Too many pings went unanswered, or a write did not complete in time.
     Unresponsive,
 }
 
@@ -49,6 +69,7 @@ pub(crate) struct ConnectOptions<'a> {
     pub connector: Connector,
     pub user_agent: &'a str,
     pub connect_timeout: Duration,
+    /// Also the time one socket write may take before the connection is declared dead.
     pub ping_interval: Duration,
 }
 
@@ -62,7 +83,10 @@ pub(crate) struct Connection {
 
 impl Connection {
     /// Open the socket and start the task.
-    pub(crate) async fn open(options: ConnectOptions<'_>) -> Result<Self> {
+    pub(crate) async fn open(options: ConnectOptions<'_>) -> Result<Self, Error> {
+        if options.ping_interval.is_zero() {
+            return Err(Error::Config("ping interval must be non-zero".into()));
+        }
         let mut request = options
             .url
             .into_client_request()
@@ -109,38 +133,54 @@ impl Connection {
         Ok(Self { tx, events, closed })
     }
 
-    /// Send one request and wait for its reply, up to `timeout`.
+    /// Send one request and wait for its reply until `deadline`; `budget` is the whole call
+    /// timeout, for the error message.
     pub(crate) async fn request(
         &self,
         method: &str,
         params: Vec<Value>,
-        timeout: Duration,
-    ) -> Result<Value> {
+        deadline: Instant,
+        budget: Duration,
+    ) -> Result<Value, RequestFailure> {
         let request = Request::new(method, params);
         let id = request.id.clone();
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Outgoing::Call {
+        let queued = tokio::time::timeout_at(
+            deadline,
+            self.tx.send(Outgoing::Call {
                 request,
                 reply: reply_tx,
-            })
-            .await
-            .map_err(|_| Error::Disconnected {
-                method: method.to_string(),
-            })?;
-        match tokio::time::timeout(timeout, reply_rx).await {
-            Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(frame))) => Err(Error::from_frame(method, *frame)),
-            Ok(Err(_dropped)) => Err(Error::Disconnected {
-                method: method.to_string(),
             }),
+        )
+        .await;
+        match queued {
+            Ok(Ok(())) => {}
+            // The task is gone: the frame was never written.
+            Ok(Err(_)) => return Err(RequestFailure::NotSent),
+            Err(_elapsed) => {
+                return Err(RequestFailure::Failed(Error::Timeout {
+                    method: method.to_string(),
+                    after: budget,
+                }));
+            }
+        }
+        match tokio::time::timeout_at(deadline, reply_rx).await {
+            Ok(Ok(Delivery::Reply(Ok(value)))) => Ok(value),
+            Ok(Ok(Delivery::Reply(Err(frame)))) => {
+                Err(RequestFailure::Failed(Error::from_frame(method, *frame)))
+            }
+            Ok(Ok(Delivery::NotSent)) => Err(RequestFailure::NotSent),
+            // The task ended with the call pending: it may or may not have run.
+            Ok(Err(_dropped)) => Err(RequestFailure::Failed(Error::Disconnected {
+                method: method.to_string(),
+            })),
             Err(_elapsed) => {
                 // Best effort: if the task is gone the id can no longer be answered anyway.
                 let _ = self.tx.try_send(Outgoing::Cancel(id));
-                Err(Error::Timeout {
+                Err(RequestFailure::Failed(Error::Timeout {
                     method: method.to_string(),
-                    after: timeout,
-                })
+                    after: budget,
+                }))
             }
         }
     }
@@ -174,6 +214,24 @@ impl Connection {
     }
 }
 
+/// One socket write, bounded: a peer that stops reading must not park the whole task.
+async fn write(socket: &mut Socket, text: String, limit: Duration) -> Result<(), Closed> {
+    match tokio::time::timeout(limit, socket.send(Message::text(text))).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => {
+            tracing::debug!(error = %e, "socket write failed");
+            Err(Closed::Lost)
+        }
+        Err(_elapsed) => {
+            tracing::warn!(
+                ?limit,
+                "a socket write did not complete; dropping the connection"
+            );
+            Err(Closed::Unresponsive)
+        }
+    }
+}
+
 async fn run(
     mut socket: Socket,
     mut rx: mpsc::Receiver<Outgoing>,
@@ -181,9 +239,8 @@ async fn run(
     closed: watch::Sender<Option<Closed>>,
     ping_interval: Duration,
 ) {
-    let mut pending: HashMap<String, oneshot::Sender<std::result::Result<Value, Box<ErrorFrame>>>> =
-        HashMap::new();
-    let mut pings_in_flight: HashMap<String, ()> = HashMap::new();
+    let mut pending: HashMap<String, oneshot::Sender<Delivery>> = HashMap::new();
+    let mut pings_in_flight: HashSet<String> = HashSet::new();
     let mut ping = tokio::time::interval(ping_interval);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await; // the first tick is immediate
@@ -191,38 +248,36 @@ async fn run(
         tokio::select! {
             outgoing = rx.recv() => match outgoing {
                 Some(Outgoing::Call { request, reply }) => {
-                    let text = match serde_json::to_string(&request) {
-                        Ok(t) => t,
-                        Err(_) => continue, // Request is plain data; this cannot fail
+                    let Ok(text) = serde_json::to_string(&request) else {
+                        continue; // Request is plain data; this cannot fail
                     };
                     tracing::debug!(method = %request.method, "call");
-                    pending.insert(request.id, reply);
-                    if socket.send(Message::text(text)).await.is_err() {
-                        break Closed::Lost;
+                    if let Err(why) = write(&mut socket, text, ping_interval).await {
+                        // The caller may send it again elsewhere; the frame never left.
+                        let _ = reply.send(Delivery::NotSent);
+                        break why;
                     }
+                    pending.insert(request.id, reply);
                 }
                 Some(Outgoing::Cancel(id)) => {
                     pending.remove(&id);
                 }
-                Some(Outgoing::Close) => {
-                    let _ = socket.close(None).await;
-                    break Closed::Requested;
-                }
-                None => {
-                    let _ = socket.close(None).await;
+                // `None`: every handle on the connection is gone.
+                Some(Outgoing::Close) | None => {
+                    let _ = tokio::time::timeout(ping_interval, socket.close(None)).await;
                     break Closed::Requested;
                 }
             },
             _ = ping.tick() => {
-                if pings_in_flight.len() as u32 >= MAX_UNANSWERED_PINGS {
-                    tracing::warn!("the box did not answer {} pings; dropping the connection", pings_in_flight.len());
+                if pings_in_flight.len() >= MAX_UNANSWERED_PINGS {
+                    tracing::warn!(unanswered = pings_in_flight.len(), "the box did not answer pings; dropping the connection");
                     break Closed::Unresponsive;
                 }
                 let request = Request::new(PING_METHOD, vec![]);
                 let Ok(text) = serde_json::to_string(&request) else { continue };
-                pings_in_flight.insert(request.id, ());
-                if socket.send(Message::text(text)).await.is_err() {
-                    break Closed::Lost;
+                pings_in_flight.insert(request.id);
+                if let Err(why) = write(&mut socket, text, ping_interval).await {
+                    break why;
                 }
             }
             incoming = socket.next() => {
@@ -242,12 +297,12 @@ async fn run(
                 match serde_json::from_str::<Incoming>(&text) {
                     Ok(Incoming::Reply(reply)) => {
                         let reply = *reply;
-                        if pings_in_flight.remove(&reply.id).is_some() {
+                        if pings_in_flight.remove(&reply.id) {
                             continue;
                         }
                         match pending.remove(&reply.id) {
                             // The caller may have stopped waiting; nothing to do then.
-                            Some(waiter) => { let _ = waiter.send(reply.into_result()); }
+                            Some(waiter) => { let _ = waiter.send(Delivery::Reply(reply.into_result())); }
                             None => tracing::debug!(id = %reply.id, "reply for no pending call (timed out or unknown); dropped"),
                         }
                     }
@@ -260,7 +315,8 @@ async fn run(
                             }
                         }
                         NotificationMethod::NotifyUnsubscribed => {
-                            tracing::warn!(params = %params, "the box ended a subscription");
+                            // Only the collection name: the params may carry server detail.
+                            tracing::warn!(collection = %params["collection"], "the box ended a subscription");
                         }
                         NotificationMethod::Other(name) => {
                             tracing::debug!(%name, "unknown notification; dropped");
@@ -271,9 +327,7 @@ async fn run(
             }
         }
     };
-    // Every waiter learns the connection is gone; a dropped receiver is a caller that left.
-    for (_, waiter) in pending.drain() {
-        drop(waiter);
-    }
+    // Dropping the waiters tells every pending caller the connection is gone.
+    pending.clear();
     let _ = closed.send(Some(why));
 }

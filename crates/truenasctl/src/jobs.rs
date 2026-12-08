@@ -3,7 +3,10 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
-use truenas_api::{Client, job::JobId};
+use truenas_api::{
+    Client,
+    job::{JobId, JobState},
+};
 
 use crate::output::Output;
 
@@ -18,8 +21,8 @@ pub enum JobsCommand {
     /// List jobs, newest last.
     List {
         /// Only jobs in this state (RUNNING, SUCCESS, FAILED, ...).
-        #[arg(long)]
-        state: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(JobState))]
+        state: Option<JobState>,
     },
     /// Wait for a job to finish and print its result.
     Wait { id: i64 },
@@ -34,7 +37,7 @@ pub async fn run(client: &Client, args: &JobsArgs, output: Output) -> Result<()>
         JobsCommand::List { state } => {
             let filters = state
                 .as_ref()
-                .map(|s| vec![json!(["state", "=", s])])
+                .map(|s| vec![json!(["state", "=", s.to_string()])])
                 .unwrap_or_default();
             let jobs = client.jobs(filters).await?;
             output.print(&jobs)

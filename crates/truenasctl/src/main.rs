@@ -95,6 +95,8 @@ fn exit_code(err: &anyhow::Error) -> u8 {
             | E::Transport(_)
             | E::Tls(_)
             | E::Disconnected { .. }
+            | E::NotConnected { .. }
+            | E::Closed { .. }
             | E::Timeout { .. },
         ) => exit::UNREACHABLE,
         // AuthFailed and Config are the caller's to fix; anything else is a usage error too.

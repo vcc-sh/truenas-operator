@@ -268,3 +268,16 @@ async fn jobs_list_wait_abort_and_logs() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "line one\nline two\n");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn jobs_list_rejects_an_unknown_state_offline() {
+    let m = MockBox::start().await;
+    let out = run(&m, Some(TEST_KEY), &["jobs", "list", "--state", "Succes"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Succes"), "{}", stderr(&out));
+    assert!(
+        m.received().is_empty(),
+        "nothing was sent: {:?}",
+        m.received()
+    );
+}

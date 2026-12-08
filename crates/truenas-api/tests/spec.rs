@@ -8,7 +8,7 @@ use truenas_api::{op, spec::Spec};
 
 #[test]
 fn vendored_spec_knows_every_generated_method() {
-    let spec = Spec::vendored();
+    let spec = Spec::vendored().unwrap();
     assert_eq!(spec.methods().count(), op::ALL.len());
     for name in op::ALL {
         assert!(
@@ -23,18 +23,27 @@ fn vendored_spec_knows_every_generated_method() {
 #[cfg(not(truenas_api_fixture))]
 #[test]
 fn method_spec_carries_job_roles_and_doc() {
-    let m = Spec::vendored().method("system.info").unwrap();
+    let m = Spec::vendored().unwrap().method("system.info").unwrap();
     assert!(!m.job);
     assert_eq!(m.roles, ["READONLY_ADMIN"]);
     assert!(!m.doc.is_empty());
-    assert!(Spec::vendored().method("core.job_wait").unwrap().job);
+    assert!(
+        Spec::vendored()
+            .unwrap()
+            .method("core.job_wait")
+            .unwrap()
+            .job
+    );
 }
 
 // Names methods of the vendored dump; the fixture build has its own, smaller spec.
 #[cfg(not(truenas_api_fixture))]
 #[test]
 fn validate_accepts_good_and_rejects_bad_params() {
-    let m = Spec::vendored().method("pool.dataset.create").unwrap();
+    let m = Spec::vendored()
+        .unwrap()
+        .method("pool.dataset.create")
+        .unwrap();
     m.validate(&[json!({ "name": "tank/x", "type": "FILESYSTEM" })])
         .unwrap();
     let errs = m.validate(&[json!({ "name": 5 })]).unwrap_err();
@@ -57,7 +66,7 @@ fn validate_accepts_good_and_rejects_bad_params() {
 #[cfg(not(truenas_api_fixture))]
 #[test]
 fn validate_maps_positional_params_onto_properties_in_order() {
-    let m = Spec::vendored().method("core.get_jobs").unwrap();
+    let m = Spec::vendored().unwrap().method("core.get_jobs").unwrap();
     m.validate(&[]).unwrap();
     m.validate(&[json!([["id", "=", 1]]), json!({ "get": true })])
         .unwrap();

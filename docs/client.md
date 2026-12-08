@@ -62,13 +62,16 @@ bookkeeping); a 19th waits for a permit within its own timeout. `core.ping` goes
 | `ApiVersionUnsupported { pinned, status }` | The box lacks the pinned API path | no |
 | `TooManyCalls { method }` | The connection had too many calls in flight (`-32000`) | yes |
 | `Timeout { method, after }` | No reply within the call timeout; the call may or may not have run | yes, if harmless twice |
-| `Disconnected { method }` | The connection closed while the call was in flight, or the client is closed | yes, if harmless twice |
+| `Disconnected { method }` | The connection closed while the call was in flight; the call may or may not have run | yes, if harmless twice |
+| `NotConnected { method, after }` | The connection was lost and had not come back within the call timeout; nothing was sent | yes |
+| `Closed { method, reason }` | The client is closed: `close()` was called, or reconnecting stopped (`reason` says why: key refused, API version gone, retries exhausted) | no |
 | `Decode`/`Encode` | A reply or a parameter does not match the API document | no |
 | `Transport`/`Tls`/`Config` | The socket, the TLS handshake, or a builder value | no |
 | `Job`/`JobGone`/`JobTimeout` | See jobs | no |
 
-`Error::is_retryable()` is true for the three the client knows failed before running or whose
-outcome is unknown. `call_with_retry(method, params, RetryPolicy { attempts, backoff })`
+`Error::is_retryable()` is true for the four the client knows failed before running or whose
+outcome is unknown. A frame the socket refused to take (the connection died under it) is
+never reported: the client sends it again on the next connection within the same timeout. `call_with_retry(method, params, RetryPolicy { attempts, backoff })`
 repeats a call on those with jittered exponential backoff. It never retries an `Api` error.
 Server stack traces are dropped on purpose; they carry paths and arguments.
 
@@ -94,8 +97,9 @@ Waiting subscribes to `core.get_jobs` events **before** taking a snapshot of the
 that finishes between the two is not missed; the snapshot settles an already-finished job
 immediately. `SUCCESS` and `FINISHED` decode the result; `FAILED`, `ABORTED` and `ERROR`
 return `Error::Job { id, state, error }`. If the box no longer lists the job (the middleware
-restarted or pruned it) the wait returns `Error::JobGone(id)`; after the optional timeout,
-`Error::JobTimeout(id)`. If the event stream falls behind, the client re-reads the snapshot.
+restarted or pruned it, or a `removed` event named it) the wait returns `Error::JobGone(id)`;
+after the optional timeout, `Error::JobTimeout(id)`. If the event stream falls behind, or the
+connection is replaced, the client subscribes again and re-reads the snapshot.
 
 `jobs(filters)`, `job(id)` and `abort_job(id)` wrap `core.get_jobs` and `core.job_abort`.
 
@@ -104,18 +108,26 @@ restart mid-job resumes with `wait_job` instead of running the method twice.
 
 ## Reconnecting
 
-When the connection is lost (socket closed, transport error, two unanswered pings) a supervisor
-task reopens it with jittered exponential backoff (`ReconnectConfig`: 1 s doubling to 30 s,
-forever by default) and re-runs the handshake. Meanwhile:
+When the connection is lost (socket closed, transport error, two unanswered pings, a write
+that does not complete within the ping interval) a supervisor task reopens it with jittered
+exponential backoff (`ReconnectConfig`: 1 s doubling to 30 s, forever by default) and re-runs
+the handshake. Meanwhile:
 
 - calls in flight fail with `Disconnected`; the client cannot know whether they ran;
-- new calls wait for the new connection, within their own call timeout, and go out on it;
+- new calls wait for the new connection, within their own call timeout, and go out on it; one
+  that waits the timeout out fails with `NotConnected`;
 - `client.state()` is a `watch::Receiver<ClientState>`: `Connected`, `Connecting`, `Closed`;
-- a job being waited on is re-read from `core.get_jobs` once the connection is back, so the
-  wait survives the outage (or reports `JobGone`).
+- a job being waited on is subscribed and re-read from `core.get_jobs` once the connection is
+  back, so the wait survives the outage (or reports `JobGone`).
 
-`client.close()` logs out, closes the socket and stops the supervisor; the state becomes
-`Closed` and every later call fails with `Disconnected`.
+A handshake failure another attempt cannot cure ends the reconnecting: a refused key, a box
+that no longer serves the pinned API version, a TLS or configuration error. The client then
+becomes `Closed` and every call fails with `Closed { reason }` naming the cause, instead of
+retrying forever and timing every caller out.
+
+`client.close()` closes for good: it logs out and closes the socket if there is one, stops
+the supervisor, and works during an outage too. The state becomes `Closed` and every later
+call fails with `Closed`. Dropping every `Client` handle has the same effect.
 
 ## Metrics
 
@@ -124,7 +136,7 @@ forever by default) and re-runs the handshake. Meanwhile:
 
 | Series | Labels | Meaning |
 |---|---|---|
-| `truenas_client_calls_total` | `method`, `outcome` | Calls by result. `outcome` is `ok`, `api_error`, `role_denied`, `timeout`, `disconnected`, `too_many_calls` or `decode` |
+| `truenas_client_calls_total` | `method`, `outcome` | Calls by result, recorded after the reply is decoded. `outcome` is `ok`, `api_error`, `role_denied`, `timeout`, `disconnected` (lost in flight, never sent, or client closed), `too_many_calls`, `decode` (reply does not match the API document) or `client_error` (the call could not be made: TLS, transport, parameters not JSON) |
 | `truenas_client_call_duration_seconds` | `method` | Histogram, from sending the call to its reply |
 | `truenas_client_inflight` | | Calls waiting for a reply |
 | `truenas_client_reconnects_total` | | Connections re-established after a loss |

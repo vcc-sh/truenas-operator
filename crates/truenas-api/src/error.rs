@@ -35,6 +35,14 @@ pub enum Error {
     /// The connection closed while the call was in flight; the call may or may not have run.
     #[error("disconnected while {method} was in flight")]
     Disconnected { method: String },
+    /// The connection was lost and had not come back within the call timeout; nothing was
+    /// sent.
+    #[error("{method} was not sent: the connection was lost and not back after {after:?}")]
+    NotConnected { method: String, after: Duration },
+    /// The client is closed: `close()` was called, or reconnecting stopped for the stated
+    /// reason (the key was refused, the box lost the API version, the retries were exhausted).
+    #[error("{method} was not sent: the client is closed ({reason})")]
+    Closed { method: String, reason: String },
     /// No reply within the call timeout; the call may or may not have run.
     #[error("{method}: no reply after {after:?}")]
     Timeout { method: String, after: Duration },
@@ -101,7 +109,10 @@ impl Error {
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Self::TooManyCalls { .. } | Self::Disconnected { .. } | Self::Timeout { .. }
+            Self::TooManyCalls { .. }
+                | Self::Disconnected { .. }
+                | Self::NotConnected { .. }
+                | Self::Timeout { .. }
         )
     }
 

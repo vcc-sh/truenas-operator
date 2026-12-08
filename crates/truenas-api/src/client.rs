@@ -7,7 +7,7 @@ mod tls;
 
 use std::{fmt, str::FromStr, sync::Arc, time::Duration};
 
-pub(crate) use connection::{Closed, Connection};
+pub(crate) use connection::{Closed, Connection, RequestFailure};
 pub use jobs::{JobHandle, JobProgress};
 pub use reconnect::{ReconnectConfig, RetryPolicy};
 use serde::Deserialize;
@@ -193,12 +193,16 @@ impl ClientBuilder {
     /// `ApiVersionUnsupported` when the box lacks the pinned path, `AuthFailed` when the key is
     /// refused, `Transport`/`Tls`/`Timeout` when the socket cannot be opened.
     pub async fn connect(self) -> Result<Client> {
+        if self.ping_interval.is_zero() {
+            return Err(Error::Config("ping interval must be non-zero".into()));
+        }
         let (state, _) = watch::channel(ClientState::Connecting);
         let inner = Arc::new(Inner {
             config: self,
             connection: RwLock::new(None),
             session: parking_lot::Mutex::new(SessionInfo::default()),
             state,
+            closed_reason: parking_lot::Mutex::new(None),
             inflight: Semaphore::new(MAX_INFLIGHT),
         });
         let (connection, session) = inner.open().await?;
@@ -208,7 +212,7 @@ impl ClientBuilder {
         if let Some(m) = &inner.config.metrics {
             m.connected(true);
         }
-        tokio::spawn(reconnect::supervise(inner.clone()));
+        tokio::spawn(reconnect::supervise(reconnect::weak(&inner)));
         Ok(Client { inner })
     }
 }
@@ -218,6 +222,8 @@ pub(crate) struct Inner {
     pub(crate) connection: RwLock<Option<Connection>>,
     pub(crate) session: parking_lot::Mutex<SessionInfo>,
     state: watch::Sender<ClientState>,
+    /// Why the client is `Closed`, for the error every later call gets.
+    closed_reason: parking_lot::Mutex<Option<String>>,
     inflight: Semaphore,
 }
 
@@ -226,6 +232,36 @@ impl Inner {
         // `send` refuses to store a value while nobody holds a receiver; `send_replace` stores
         // it for the next `state()` and for `live_connection`.
         self.state.send_replace(state);
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        *self.state.borrow() == ClientState::Closed
+    }
+
+    /// Close for good. The first reason wins; later ones describe consequences, not causes.
+    pub(crate) fn set_closed(&self, reason: impl Into<String>) {
+        {
+            let mut current = self.closed_reason.lock();
+            if current.is_none() {
+                *current = Some(reason.into());
+            }
+        }
+        self.set_state(ClientState::Closed);
+        if let Some(m) = &self.config.metrics {
+            m.connected(false);
+        }
+    }
+
+    /// The error a call gets once the client is closed.
+    pub(crate) fn closed_error(&self, method: &str) -> Error {
+        Error::Closed {
+            method: method.to_string(),
+            reason: self
+                .closed_reason
+                .lock()
+                .clone()
+                .unwrap_or_else(|| "closed".to_string()),
+        }
     }
 
     /// Open a connection and run the handshake the official client runs: options, login,
@@ -244,14 +280,25 @@ impl Inner {
             ping_interval: self.config.ping_interval,
         })
         .await?;
-        let timeout = self.config.call_timeout;
-        connection
-            .request(
-                "core.set_options",
-                vec![json!({ "legacy_jobs": false })],
-                timeout,
-            )
-            .await?;
+        let budget = self.config.call_timeout;
+        let handshake = |method: &'static str, params: Vec<Value>| {
+            let connection = &connection;
+            async move {
+                connection
+                    .request(method, params, tokio::time::Instant::now() + budget, budget)
+                    .await
+                    .map_err(|f| match f {
+                        RequestFailure::NotSent
+                        | RequestFailure::Failed(Error::Disconnected { .. }) => {
+                            Error::Disconnected {
+                                method: method.to_string(),
+                            }
+                        }
+                        RequestFailure::Failed(e) => e,
+                    })
+            }
+        };
+        handshake("core.set_options", vec![json!({ "legacy_jobs": false })]).await?;
         let session = {
             // The one place the key is read: into the login frame, which is sent and dropped.
             let login = json!({
@@ -259,14 +306,10 @@ impl Inner {
                 "username": self.config.credentials.username,
                 "api_key": self.config.credentials.api_key.expose(),
             });
-            let reply = connection
-                .request("auth.login_ex", vec![login], timeout)
-                .await?;
+            let reply = handshake("auth.login_ex", vec![login]).await?;
             session_from_login(&self.config.credentials.username, reply)?
         };
-        connection
-            .request("core.subscribe", vec![json!(JOBS_EVENT)], timeout)
-            .await?;
+        handshake("core.subscribe", vec![json!(JOBS_EVENT)]).await?;
         tracing::info!(endpoint = %self.config.endpoint, user = %session.username, "connected");
         Ok((connection, session))
     }
@@ -378,39 +421,63 @@ impl Client {
     /// `Api`/`RoleDenied`/`TooManyCalls` for a server-side refusal, `Timeout` after the call
     /// timeout, `Disconnected` if the connection dropped meanwhile.
     pub async fn call_raw(&self, method: &str, params: Vec<Value>) -> Result<Value> {
-        let deadline = tokio::time::Instant::now() + self.inner.config.call_timeout;
-        let connection = self.live_connection(method, deadline).await?;
-        let _permit = tokio::time::timeout_at(deadline, self.inner.inflight.acquire())
-            .await
-            .map_err(|_| Error::Timeout {
-                method: method.to_string(),
-                after: self.inner.config.call_timeout,
-            })?
-            .map_err(|_| Error::Disconnected {
-                method: method.to_string(),
-            })?;
+        self.call_decoded(method, params, Ok).await
+    }
+
+    /// One call, decoded by `decode`, with the metrics recorded once from the final outcome.
+    /// A frame that never left this process (the socket died under it) is sent again on the
+    /// next connection within the same timeout.
+    pub(crate) async fn call_decoded<T>(
+        &self,
+        method: &str,
+        params: Vec<Value>,
+        decode: impl Fn(Value) -> Result<T>,
+    ) -> Result<T> {
+        let budget = self.inner.config.call_timeout;
+        let deadline = tokio::time::Instant::now() + budget;
         let metrics = self.inner.config.metrics.as_ref();
-        if let Some(m) = metrics {
-            m.call_started();
+        loop {
+            let connection = self.live_connection(method, deadline, budget).await?;
+            let _permit = tokio::time::timeout_at(deadline, self.inner.inflight.acquire())
+                .await
+                .map_err(|_| Error::Timeout {
+                    method: method.to_string(),
+                    after: budget,
+                })?
+                .map_err(|_| self.inner.closed_error(method))?;
+            if let Some(m) = metrics {
+                m.call_started();
+            }
+            let started = tokio::time::Instant::now();
+            let result = match connection
+                .request(method, params.clone(), deadline, budget)
+                .await
+            {
+                Err(RequestFailure::NotSent) => {
+                    if let Some(m) = metrics {
+                        m.call_abandoned();
+                    }
+                    // The connection is dying; wait for the task to say so, then go again.
+                    if tokio::time::timeout_at(deadline, connection.closed())
+                        .await
+                        .is_err()
+                    {
+                        return Err(Error::NotConnected {
+                            method: method.to_string(),
+                            after: budget,
+                        });
+                    }
+                    continue;
+                }
+                Err(RequestFailure::Failed(e)) => Err(e),
+                Ok(value) => decode(value),
+            };
+            if let Some(m) = metrics {
+                let outcome = result.as_ref().map_or_else(Outcome::of, |_| Outcome::Ok);
+                m.call_finished(method, outcome, started.elapsed());
+            }
+            return result;
         }
-        let started = tokio::time::Instant::now();
-        let result = connection
-            .request(method, params, deadline.saturating_duration_since(started))
-            .await
-            .map_err(|e| match e {
-                // The budget was shared with the connection and permit waits; report the
-                // whole of it, which is what the caller configured.
-                Error::Timeout { method, .. } => Error::Timeout {
-                    method,
-                    after: self.inner.config.call_timeout,
-                },
-                other => other,
-            });
-        if let Some(m) = metrics {
-            let outcome = result.as_ref().map_or_else(Outcome::of, |_| Outcome::Ok);
-            m.call_finished(method, outcome, started.elapsed());
-        }
-        result
     }
 
     /// `call_raw`, repeated under `policy` when the call failed before it ran
@@ -439,10 +506,15 @@ impl Client {
     }
 
     /// The current connection, waiting through a reconnect until `deadline`.
-    async fn live_connection(
+    ///
+    /// # Errors
+    /// `Closed` with the reason once the client is closed; `NotConnected` when the deadline
+    /// passes while the connection is still being reopened.
+    pub(crate) async fn live_connection(
         &self,
         method: &str,
         deadline: tokio::time::Instant,
+        budget: Duration,
     ) -> Result<Connection> {
         let mut state = self.inner.state.subscribe();
         loop {
@@ -457,55 +529,56 @@ impl Client {
                     // Lost but the supervisor has not noticed yet; wait for its state change.
                 }
                 ClientState::Connecting => {}
-                ClientState::Closed => {
-                    return Err(Error::Disconnected {
-                        method: method.to_string(),
-                    });
-                }
+                ClientState::Closed => return Err(self.inner.closed_error(method)),
             }
             if tokio::time::timeout_at(deadline, state.changed())
                 .await
                 .is_err()
             {
-                return Err(Error::Disconnected {
+                return Err(Error::NotConnected {
                     method: method.to_string(),
+                    after: budget,
                 });
             }
         }
     }
 
     /// Every `collection_update` the box pushes from now on (job progress, subscribed
-    /// collections). A receiver that falls behind loses the oldest events.
+    /// collections) **on the current connection**: the receiver ends when that connection
+    /// does, and a reconnected client needs a new one. A receiver that falls behind loses
+    /// the oldest events.
+    ///
+    /// # Errors
+    /// `Closed` once the client is closed, `NotConnected` while a reconnect is in progress.
     pub async fn events(
         &self,
     ) -> Result<tokio::sync::broadcast::Receiver<crate::protocol::CollectionUpdate>> {
-        Ok(self.connection().await?.events())
+        let budget = self.inner.config.call_timeout;
+        let connection = self
+            .live_connection("subscribe", tokio::time::Instant::now() + budget, budget)
+            .await?;
+        Ok(connection.events())
     }
 
-    /// Log out and close the connection.
+    /// Log out and close the connection, and stop reconnecting. Closing a client that is
+    /// already closed, or is between connections, is fine.
     pub async fn close(self) -> Result<()> {
-        let connection = self.connection().await?;
-        // Logging out is a courtesy; the close is what matters.
-        let _ = connection
-            .request("auth.logout", vec![], self.inner.config.call_timeout)
-            .await;
-        connection.close().await;
-        connection.closed().await;
-        self.inner.set_state(ClientState::Closed);
-        if let Some(m) = &self.inner.config.metrics {
-            m.connected(false);
+        self.inner.set_closed("close() was called");
+        let connection = self.inner.connection.write().await.take();
+        if let Some(connection) = connection {
+            // Logging out is a courtesy; the close is what matters.
+            let budget = self.inner.config.call_timeout;
+            let _ = connection
+                .request(
+                    "auth.logout",
+                    vec![],
+                    tokio::time::Instant::now() + budget,
+                    budget,
+                )
+                .await;
+            connection.close().await;
+            let _ = tokio::time::timeout(budget, connection.closed()).await;
         }
         Ok(())
-    }
-
-    async fn connection(&self) -> Result<Connection> {
-        self.inner
-            .connection
-            .read()
-            .await
-            .clone()
-            .ok_or_else(|| Error::Disconnected {
-                method: "connect".into(),
-            })
     }
 }

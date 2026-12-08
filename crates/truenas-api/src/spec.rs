@@ -70,15 +70,14 @@ impl fmt::Display for ValidationError {
 }
 
 impl Spec {
-    /// The dump this crate was built from. Parsing a malformed dump is a build defect, not a
-    /// runtime condition: `build.rs` already read the same bytes.
-    pub fn vendored() -> &'static Spec {
-        static SPEC: OnceLock<Spec> = OnceLock::new();
-        SPEC.get_or_init(|| {
-            let dump: Dump = serde_json::from_str(DUMP_JSON)
-                .expect("the vendored dump parsed in build.rs and is included verbatim");
-            Spec::from_dump(dump)
-        })
+    /// The dump this crate was built from, parsed once.
+    ///
+    /// # Errors
+    /// When the dump does not have the shape this module reads. `build.rs` read the same
+    /// bytes, so this is a defect in the build, but it is reported rather than a panic.
+    pub fn vendored() -> Result<&'static Spec, &'static serde_json::Error> {
+        static SPEC: OnceLock<Result<Spec, serde_json::Error>> = OnceLock::new();
+        SPEC.get_or_init(|| Spec::parse(DUMP_JSON)).as_ref()
     }
 
     /// Parse a dump from its JSON text.

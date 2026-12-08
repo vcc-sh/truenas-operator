@@ -171,8 +171,32 @@ async fn server_closing_the_socket_fails_in_flight_calls_with_disconnected() {
     m.drop_connections();
     let err = call.await.unwrap().err().unwrap();
     assert!(matches!(err, Error::Disconnected { .. }), "{err:?}");
+    // The default reconnect waits a second before the first attempt, longer than this
+    // client's 500 ms call timeout: a call now waits the timeout out and reports that it
+    // was never sent.
     let err = c.call_raw("system.version", vec![]).await.err().unwrap();
-    assert!(matches!(err, Error::Disconnected { .. }), "{err:?}");
+    assert!(matches!(err, Error::NotConnected { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_zero_ping_interval_is_a_config_error() {
+    let m = MockBox::start().await;
+    let err = builder(&m, TEST_KEY)
+        .ping_interval(Duration::ZERO)
+        .connect()
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err, Error::Config(_)), "{err:?}");
+    assert!(m.received().is_empty());
+}
+
+#[tokio::test]
+async fn close_twice_is_fine() {
+    let m = MockBox::start().await;
+    let c = client(&m).await;
+    c.clone().close().await.unwrap();
+    c.close().await.unwrap();
 }
 
 #[tokio::test]

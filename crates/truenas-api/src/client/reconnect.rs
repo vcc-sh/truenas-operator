@@ -1,7 +1,12 @@
 //! Keeping the client connected: the supervisor that reopens a lost connection, and the
 //! retry policy for calls that are safe to repeat.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
+
+use tokio::time::Instant;
 
 use crate::{
     client::{ClientState, Closed, Inner},
@@ -52,53 +57,93 @@ pub(crate) fn jittered(base: Duration) -> Duration {
     base.mul_f64(0.8 + fastrand::f64() * 0.4)
 }
 
-/// Runs for the client's lifetime: whenever the current connection ends for a reason other
-/// than `close()`, reopen it with backoff and re-run the handshake.
-pub(crate) async fn supervise(inner: Arc<Inner>) {
+/// Runs while a `Client` exists: whenever the current connection ends for a reason other than
+/// `close()`, reopen it with backoff and re-run the handshake. Holds the client weakly so
+/// dropping every handle ends the connection and this task with it.
+pub(crate) async fn supervise(inner: Weak<Inner>) {
     loop {
-        let Some(connection) = inner.connection.read().await.clone() else {
+        let connection = {
+            let Some(inner) = inner.upgrade() else { return };
+            inner.connection.read().await.clone()
+        };
+        // `None` with a live `Inner` means `close()` already took the connection.
+        let Some(connection) = connection else { return };
+        let why = connection.closed().await;
+        drop(connection);
+        let Some(strong) = inner.upgrade() else {
             return;
         };
-        let why = connection.closed().await;
-        if why == Closed::Requested {
-            inner.set_state(ClientState::Closed);
+        if strong.is_closed() {
             return;
         }
-        tracing::warn!(endpoint = %inner.config.endpoint, ?why, "connection lost; reconnecting");
-        *inner.connection.write().await = None;
-        inner.set_state(ClientState::Connecting);
-        if let Some(m) = &inner.config.metrics {
+        if why == Closed::Requested {
+            strong.set_closed("close() was called");
+            return;
+        }
+        tracing::warn!(endpoint = %strong.config.endpoint, ?why, "connection lost; reconnecting");
+        *strong.connection.write().await = None;
+        strong.set_state(ClientState::Connecting);
+        if let Some(m) = &strong.config.metrics {
             m.connected(false);
         }
-        let lost_at = tokio::time::Instant::now();
-        let mut wait = inner.config.reconnect.initial;
-        loop {
-            if let Some(limit) = inner.config.reconnect.give_up_after
-                && lost_at.elapsed() > limit
-            {
-                tracing::error!(endpoint = %inner.config.endpoint, "giving up on reconnecting");
-                inner.set_state(ClientState::Closed);
-                return;
+        let config = strong.config.reconnect.clone();
+        drop(strong);
+        if !reopen(&inner, &config).await {
+            return;
+        }
+    }
+}
+
+/// Reopen with backoff. `false` when the client went away or was closed meanwhile.
+async fn reopen(inner: &Weak<Inner>, config: &ReconnectConfig) -> bool {
+    let lost_at = Instant::now();
+    let mut wait = config.initial;
+    loop {
+        tokio::time::sleep(jittered(wait)).await;
+        wait = (wait * 2).min(config.max);
+        let Some(strong) = inner.upgrade() else {
+            return false;
+        };
+        if strong.is_closed() {
+            return false;
+        }
+        if let Some(limit) = config.give_up_after
+            && lost_at.elapsed() > limit
+        {
+            tracing::error!(endpoint = %strong.config.endpoint, "giving up on reconnecting");
+            strong.set_closed(format!("gave up reconnecting after {limit:?}"));
+            return false;
+        }
+        match strong.open().await {
+            Ok((connection, session)) => {
+                *strong.connection.write().await = Some(connection);
+                *strong.session.lock() = session;
+                strong.set_state(ClientState::Connected);
+                if let Some(m) = &strong.config.metrics {
+                    m.connected(true);
+                    m.reconnected();
+                }
+                return true;
             }
-            tokio::time::sleep(jittered(wait)).await;
-            wait = (wait * 2).min(inner.config.reconnect.max);
-            match inner.open().await {
-                Ok((connection, session)) => {
-                    *inner.connection.write().await = Some(connection);
-                    *inner.session.lock() = session;
-                    inner.set_state(ClientState::Connected);
-                    if let Some(m) = &inner.config.metrics {
-                        m.connected(true);
-                        m.reconnected();
-                    }
-                    break;
-                }
-                Err(e) => {
-                    tracing::warn!(endpoint = %inner.config.endpoint, error = %e, "reconnect failed")
-                }
+            Err(e) if is_terminal(&e) => {
+                tracing::error!(endpoint = %strong.config.endpoint, error = %e, "reconnect failed for good");
+                strong.set_closed(format!("reconnect failed: {e}"));
+                return false;
+            }
+            Err(e) => {
+                tracing::warn!(endpoint = %strong.config.endpoint, error = %e, "reconnect failed")
             }
         }
     }
+}
+
+/// A handshake failure another attempt cannot cure: the key, the API version or the TLS
+/// configuration changed under the client.
+fn is_terminal(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::AuthFailed | Error::ApiVersionUnsupported { .. } | Error::Config(_) | Error::Tls(_)
+    )
 }
 
 /// `true` when another attempt is allowed under `policy` after `attempt` failures.
@@ -109,4 +154,9 @@ pub(crate) fn may_retry(policy: RetryPolicy, attempt: u32, error: &Error) -> boo
 /// The wait before attempt `attempt` (1-based count of failures so far).
 pub(crate) fn backoff(policy: RetryPolicy, attempt: u32) -> Duration {
     jittered(policy.backoff * 2u32.saturating_pow(attempt.saturating_sub(1)))
+}
+
+/// Keeps `Arc` in the signature's vocabulary for `connect()`.
+pub(crate) fn weak(inner: &Arc<Inner>) -> Weak<Inner> {
+    Arc::downgrade(inner)
 }

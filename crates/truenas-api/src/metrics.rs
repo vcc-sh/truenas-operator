@@ -18,12 +18,18 @@ const DURATION_BUCKETS: [f64; 11] = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5
 #[strum(serialize_all = "snake_case")]
 pub enum Outcome {
     Ok,
+    /// The box refused or failed the call.
     ApiError,
     RoleDenied,
     Timeout,
+    /// Lost in flight, never sent during an outage, or the client is closed.
     Disconnected,
     TooManyCalls,
+    /// The reply does not match the API document.
     Decode,
+    /// The call could not be made at all: parameters not JSON, a refused login, TLS, a
+    /// transport failure, a job method called as a plain one.
+    ClientError,
 }
 
 impl EncodeLabelValue for Outcome {
@@ -37,12 +43,24 @@ impl Outcome {
     /// The outcome for a call that failed with `error`.
     pub fn of(error: &Error) -> Self {
         match error {
+            Error::Api(_) => Self::ApiError,
             Error::RoleDenied { .. } => Self::RoleDenied,
             Error::Timeout { .. } => Self::Timeout,
-            Error::Disconnected { .. } => Self::Disconnected,
+            Error::Disconnected { .. } | Error::NotConnected { .. } | Error::Closed { .. } => {
+                Self::Disconnected
+            }
             Error::TooManyCalls { .. } => Self::TooManyCalls,
             Error::Decode { .. } => Self::Decode,
-            _ => Self::ApiError,
+            Error::AuthFailed
+            | Error::ApiVersionUnsupported { .. }
+            | Error::Encode { .. }
+            | Error::Transport(_)
+            | Error::Tls(_)
+            | Error::Config(_)
+            | Error::JobMethod { .. }
+            | Error::Job { .. }
+            | Error::JobGone(_)
+            | Error::JobTimeout(_) => Self::ClientError,
         }
     }
 }
@@ -129,6 +147,11 @@ impl Metrics {
 
     pub(crate) fn call_started(&self) {
         self.inflight.inc();
+    }
+
+    /// The frame never left: not a call, so nothing but the in-flight gauge changes.
+    pub(crate) fn call_abandoned(&self) {
+        self.inflight.dec();
     }
 
     pub(crate) fn call_finished(&self, method: &str, outcome: Outcome, elapsed: Duration) {
