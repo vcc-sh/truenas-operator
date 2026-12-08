@@ -2,18 +2,21 @@
 
 mod connection;
 mod jobs;
+mod reconnect;
 mod tls;
 
 use std::{fmt, str::FromStr, sync::Arc, time::Duration};
 
-pub(crate) use connection::Connection;
+pub(crate) use connection::{Closed, Connection};
 pub use jobs::{JobHandle, JobProgress};
+pub use reconnect::{ReconnectConfig, RetryPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore, watch};
 
 use crate::{
     error::{Error, Result},
+    metrics::{Metrics, Outcome},
     secret::Secret,
 };
 
@@ -23,7 +26,21 @@ pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often `core.ping` is sent, as the official client does.
 pub const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(20);
+/// The middleware allows 20 concurrent calls per connection; two are kept for pings and
+/// the client's own job bookkeeping.
+pub const MAX_INFLIGHT: usize = 18;
 const JOBS_EVENT: &str = "core.get_jobs";
+
+/// Where the client is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientState {
+    /// Logged in; calls go out.
+    Connected,
+    /// The connection was lost and is being reopened; calls wait.
+    Connecting,
+    /// `close()` was called or reconnecting was given up; calls fail with `Disconnected`.
+    Closed,
+}
 
 /// Where a box is: scheme, host and port, nothing else. `https://nas.example.test`,
 /// `wss://nas.example.test:444`, `http://` and `ws://` for a box without TLS.
@@ -117,9 +134,23 @@ pub struct ClientBuilder {
     connect_timeout: Duration,
     ping_interval: Duration,
     user_agent: String,
+    reconnect: ReconnectConfig,
+    metrics: Option<Metrics>,
 }
 
 impl ClientBuilder {
+    /// How a lost connection is reopened.
+    pub fn reconnect(mut self, config: ReconnectConfig) -> Self {
+        self.reconnect = config;
+        self
+    }
+
+    /// Record calls, jobs and connection state into these metrics.
+    pub fn metrics(mut self, metrics: Metrics) -> Self {
+        self.metrics = Some(metrics);
+        self
+    }
+
     /// Accept any TLS certificate (a box on its factory self-signed certificate).
     pub fn insecure_skip_verify(mut self, yes: bool) -> Self {
         self.insecure_skip_verify = yes;
@@ -162,28 +193,44 @@ impl ClientBuilder {
     /// `ApiVersionUnsupported` when the box lacks the pinned path, `AuthFailed` when the key is
     /// refused, `Transport`/`Tls`/`Timeout` when the socket cannot be opened.
     pub async fn connect(self) -> Result<Client> {
+        let (state, _) = watch::channel(ClientState::Connecting);
         let inner = Arc::new(Inner {
             config: self,
             connection: RwLock::new(None),
             session: parking_lot::Mutex::new(SessionInfo::default()),
+            state,
+            inflight: Semaphore::new(MAX_INFLIGHT),
         });
         let (connection, session) = inner.open().await?;
         *inner.connection.write().await = Some(connection);
         *inner.session.lock() = session;
+        inner.set_state(ClientState::Connected);
+        if let Some(m) = &inner.config.metrics {
+            m.connected(true);
+        }
+        tokio::spawn(reconnect::supervise(inner.clone()));
         Ok(Client { inner })
     }
 }
 
-struct Inner {
-    config: ClientBuilder,
-    connection: RwLock<Option<Connection>>,
-    session: parking_lot::Mutex<SessionInfo>,
+pub(crate) struct Inner {
+    pub(crate) config: ClientBuilder,
+    pub(crate) connection: RwLock<Option<Connection>>,
+    pub(crate) session: parking_lot::Mutex<SessionInfo>,
+    state: watch::Sender<ClientState>,
+    inflight: Semaphore,
 }
 
 impl Inner {
+    pub(crate) fn set_state(&self, state: ClientState) {
+        // `send` refuses to store a value while nobody holds a receiver; `send_replace` stores
+        // it for the next `state()` and for `live_connection`.
+        self.state.send_replace(state);
+    }
+
     /// Open a connection and run the handshake the official client runs: options, login,
     /// job events.
-    async fn open(&self) -> Result<(Connection, SessionInfo)> {
+    pub(crate) async fn open(&self) -> Result<(Connection, SessionInfo)> {
         let connector = tls::connector(
             self.config.insecure_skip_verify,
             self.config.ca_pem.as_deref(),
@@ -300,7 +347,19 @@ impl Client {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             ping_interval: DEFAULT_PING_INTERVAL,
             user_agent: concat!("truenas-api/", env!("CARGO_PKG_VERSION")).to_string(),
+            reconnect: ReconnectConfig::default(),
+            metrics: None,
         }
+    }
+
+    /// Where the client is; changes arrive on the receiver.
+    pub fn state(&self) -> watch::Receiver<ClientState> {
+        self.inner.state.subscribe()
+    }
+
+    /// The metrics this client records into, if any.
+    pub fn metrics(&self) -> Option<&Metrics> {
+        self.inner.config.metrics.as_ref()
     }
 
     /// The box this client talks to.
@@ -319,15 +378,100 @@ impl Client {
     /// `Api`/`RoleDenied`/`TooManyCalls` for a server-side refusal, `Timeout` after the call
     /// timeout, `Disconnected` if the connection dropped meanwhile.
     pub async fn call_raw(&self, method: &str, params: Vec<Value>) -> Result<Value> {
-        let connection = self.connection().await?;
-        if connection.is_closed() {
-            return Err(Error::Disconnected {
-                method: method.to_string(),
-            });
-        }
-        connection
-            .request(method, params, self.inner.config.call_timeout)
+        let deadline = tokio::time::Instant::now() + self.inner.config.call_timeout;
+        let connection = self.live_connection(method, deadline).await?;
+        let _permit = tokio::time::timeout_at(deadline, self.inner.inflight.acquire())
             .await
+            .map_err(|_| Error::Timeout {
+                method: method.to_string(),
+                after: self.inner.config.call_timeout,
+            })?
+            .map_err(|_| Error::Disconnected {
+                method: method.to_string(),
+            })?;
+        let metrics = self.inner.config.metrics.as_ref();
+        if let Some(m) = metrics {
+            m.call_started();
+        }
+        let started = tokio::time::Instant::now();
+        let result = connection
+            .request(method, params, deadline.saturating_duration_since(started))
+            .await
+            .map_err(|e| match e {
+                // The budget was shared with the connection and permit waits; report the
+                // whole of it, which is what the caller configured.
+                Error::Timeout { method, .. } => Error::Timeout {
+                    method,
+                    after: self.inner.config.call_timeout,
+                },
+                other => other,
+            });
+        if let Some(m) = metrics {
+            let outcome = result.as_ref().map_or_else(Outcome::of, |_| Outcome::Ok);
+            m.call_finished(method, outcome, started.elapsed());
+        }
+        result
+    }
+
+    /// `call_raw`, repeated under `policy` when the call failed before it ran
+    /// (`TooManyCalls`, `Disconnected`, `Timeout`). A method with side effects should be
+    /// retried only when running it twice is harmless.
+    pub async fn call_with_retry(
+        &self,
+        method: &str,
+        params: Vec<Value>,
+        policy: RetryPolicy,
+    ) -> Result<Value> {
+        let mut failures = 0;
+        loop {
+            match self.call_raw(method, params.clone()).await {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    failures += 1;
+                    if !reconnect::may_retry(policy, failures, &e) {
+                        return Err(e);
+                    }
+                    tracing::debug!(method, attempt = failures, error = %e, "retrying");
+                    tokio::time::sleep(reconnect::backoff(policy, failures)).await;
+                }
+            }
+        }
+    }
+
+    /// The current connection, waiting through a reconnect until `deadline`.
+    async fn live_connection(
+        &self,
+        method: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<Connection> {
+        let mut state = self.inner.state.subscribe();
+        loop {
+            let current = *state.borrow_and_update();
+            match current {
+                ClientState::Connected => {
+                    if let Some(c) = self.inner.connection.read().await.clone()
+                        && !c.is_closed()
+                    {
+                        return Ok(c);
+                    }
+                    // Lost but the supervisor has not noticed yet; wait for its state change.
+                }
+                ClientState::Connecting => {}
+                ClientState::Closed => {
+                    return Err(Error::Disconnected {
+                        method: method.to_string(),
+                    });
+                }
+            }
+            if tokio::time::timeout_at(deadline, state.changed())
+                .await
+                .is_err()
+            {
+                return Err(Error::Disconnected {
+                    method: method.to_string(),
+                });
+            }
+        }
     }
 
     /// Every `collection_update` the box pushes from now on (job progress, subscribed
@@ -347,6 +491,10 @@ impl Client {
             .await;
         connection.close().await;
         connection.closed().await;
+        self.inner.set_state(ClientState::Closed);
+        if let Some(m) = &self.inner.config.metrics {
+            m.connected(false);
+        }
         Ok(())
     }
 

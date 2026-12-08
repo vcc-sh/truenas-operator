@@ -17,6 +17,8 @@ use crate::{
 const GET_JOBS: &str = "core.get_jobs";
 const JOB_ABORT: &str = "core.job_abort";
 const JOBS_COLLECTION: &str = "core.get_jobs";
+/// The `method` label for a job waited on by id alone, whose method the client never saw.
+const RESUMED: &str = "resumed";
 
 /// How far a job has got, from its `progress` field.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -29,6 +31,7 @@ pub struct JobProgress {
 pub struct JobHandle<T> {
     client: Client,
     id: JobId,
+    method: &'static str,
     progress: watch::Sender<Option<JobProgress>>,
     _result: PhantomData<fn() -> T>,
 }
@@ -59,7 +62,7 @@ impl<T: DeserializeOwned> JobHandle<T> {
     /// `JobTimeout` after `timeout`, `Decode` when the result is not a `T`.
     pub async fn wait(self, timeout: Option<Duration>) -> Result<T> {
         self.client
-            .wait_job_reporting(self.id, timeout, Some(&self.progress))
+            .wait_job_reporting(self.id, timeout, Some(&self.progress), self.method)
             .await
     }
 }
@@ -96,6 +99,7 @@ impl Client {
         Ok(JobHandle {
             client: self.clone(),
             id,
+            method: O::METHOD,
             progress: watch::channel(None).0,
             _result: PhantomData,
         })
@@ -146,10 +150,24 @@ impl Client {
         id: JobId,
         timeout: Option<Duration>,
     ) -> Result<T> {
-        self.wait_job_reporting(id, timeout, None).await
+        self.wait_job_reporting(id, timeout, None, RESUMED).await
     }
 
     async fn wait_job_reporting<T: DeserializeOwned>(
+        &self,
+        id: JobId,
+        timeout: Option<Duration>,
+        progress: Option<&watch::Sender<Option<JobProgress>>>,
+        method: &str,
+    ) -> Result<T> {
+        let settled = self.wait_job_inner(id, timeout, progress).await;
+        if let (Some(m), Some(state)) = (self.metrics(), settled_state(&settled)) {
+            m.job_settled(method, state);
+        }
+        settled
+    }
+
+    async fn wait_job_inner<T: DeserializeOwned>(
         &self,
         id: JobId,
         timeout: Option<Duration>,
@@ -195,6 +213,15 @@ impl Client {
                 }
             }
         }
+    }
+}
+
+/// The terminal state a wait ended in, for the jobs metric; `None` when it did not end.
+fn settled_state<T>(outcome: &Result<T>) -> Option<JobState> {
+    match outcome {
+        Ok(_) => Some(JobState::Success),
+        Err(Error::Job { state, .. }) => Some(*state),
+        Err(_) => None,
     }
 }
 
