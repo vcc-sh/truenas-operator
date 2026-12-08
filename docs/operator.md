@@ -122,8 +122,11 @@ The schema keeps the plain field with `maxLength: 0`, so an inline value fails a
 The value is read when the resource reconciles, sent to the box, and recorded in
 `status.appliedSecrets` by the Secret's `resourceVersion` only. The box never reports the value
 back and the operator never compares it: a change is detected by the Secret's `resourceVersion`
-and sent once. `status.atProvider` has every secret field the entry carries replaced by
-`<redacted>`.
+and sent once. A secret the update method cannot take (a dataset's encryption options are set
+at create only) is never sent again: the `UpToDate` condition says the Secret changed and the box
+keeps its value. `status.atProvider` has every secret field the entry carries replaced by
+`<redacted>`, the hashes a `User` entry carries and the display passwords inside a
+`VirtualMachine`'s device list included. A `Dataset` is read without its child tree.
 
 ### Deletion
 

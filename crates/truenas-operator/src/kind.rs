@@ -102,11 +102,19 @@ pub trait Kind: Managed {
     const SECRET_BODY: &'static [&'static str];
     /// Pointers in the entry to redact before it reaches `status.atProvider`.
     const SECRET_ENTRY: &'static [&'static str];
+    /// Top-level pointers under `forProvider` the update method does not take; a changed
+    /// Secret under one is reported, never sent.
+    const CREATE_ONLY: &'static [&'static str];
     const REFS: &'static [Ref];
     /// The kind whose external name prefixes `name` through `parentRef`.
     const PARENT: Option<RefKind>;
     const DATA_BEARING: bool;
     const ROLES: Roles;
+    /// Options sent as the second parameter of every query (`extra` is per-service: a dataset
+    /// is read without its child tree).
+    fn query_options() -> serde_json::Value {
+        serde_json::Value::Object(serde_json::Map::new())
+    }
 }
 
 /// Marker the build puts on every generated kind; the generic box calls apply to these.

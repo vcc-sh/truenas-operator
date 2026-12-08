@@ -28,6 +28,7 @@ secrets  = ["encryption_options.passphrase", "encryption_options.key"]
 ignore   = ["create_ancestors", "inherit_encryption", "encryption", "encryption_options", "share_type"]
 match_by = ["name"]
 delete_options = "PoolDatasetDeleteOptions"
+query_extra = { retrieve_children = false }
 status   = "verified"
 
 [[kind]]

@@ -96,6 +96,7 @@ impl Kind for SystemService {
     const COMPARE: &'static [(&'static str, Mode)] = &[("/running", Mode::Custom)];
     const SECRET_BODY: &'static [&'static str] = &[];
     const SECRET_ENTRY: &'static [&'static str] = &[];
+    const CREATE_ONLY: &'static [&'static str] = &[];
     const REFS: &'static [Ref] = &[];
     const PARENT: Option<RefKind> = None;
     const DATA_BEARING: bool = false;

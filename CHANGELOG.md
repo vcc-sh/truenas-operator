@@ -67,3 +67,10 @@ one version.
   `docs/metrics.md`; the live suite (`tests/live.rs`) and the cluster e2e (`tests/e2e.rs`), both
   gated on the environment. All fourteen kinds passed the live suite on a TrueNAS 25.10 VM and
   are `verified` in the coverage table.
+- Secret redaction covers a `User` entry's `unixhash`/`smbhash`, an API key's `keyhash` and the
+  display passwords inside a `VirtualMachine`'s device list (`*` in an entry pointer stands for
+  every array element); `scripts/lint-secrets.py` now asks about `hash` names.
+- A secret the update method cannot take (`Dataset.encryption_options`) is reported in the
+  `UpToDate` condition when its Secret changes, never sent as an update the box would refuse.
+- The `ProviderConfig` tick keeps the shared client instead of closing it under in-flight
+  reconciles; a `Dataset` is queried without its child tree (`query_extra` in the overlay).

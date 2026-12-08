@@ -192,7 +192,7 @@ impl<K: Overlay> External for K {
             None => Ok(Some(read(cx, &K::METHODS.read, vec![]).await?)),
             Some(field) => {
                 let filters = json!([[field, "=", id_value::<K>(external)?]]);
-                first_item(read(cx, &K::METHODS.read, vec![filters, json!({})]).await?)
+                first_item(read(cx, &K::METHODS.read, vec![filters, K::query_options()]).await?)
             }
         }
     }
@@ -211,7 +211,14 @@ impl<K: Overlay> External for K {
             };
             filters.push(json!([field, "=", v]));
         }
-        first_item(read(cx, &K::METHODS.read, vec![Value::Array(filters), json!({})]).await?)
+        first_item(
+            read(
+                cx,
+                &K::METHODS.read,
+                vec![Value::Array(filters), K::query_options()],
+            )
+            .await?,
+        )
     }
 
     async fn create(

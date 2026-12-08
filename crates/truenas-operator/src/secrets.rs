@@ -113,14 +113,30 @@ pub fn secrets_changed(applied: &[AppliedSecret], current: &[AppliedSecret]) -> 
     })
 }
 
-/// Overwrite the value at each present, non-null pointer with [`REDACTED`].
+/// Overwrite the value at each present, non-null pointer with [`REDACTED`]. A `*` segment
+/// stands for every element of the array at that point.
 pub fn redact(value: &mut Value, pointers: &[&str]) {
     for pointer in pointers {
-        if let Some(v) = value.pointer_mut(pointer)
-            && !v.is_null()
-        {
-            wipe(v);
-            *v = Value::String(REDACTED.to_string());
+        redact_at(value, pointer);
+    }
+}
+
+fn redact_at(value: &mut Value, pointer: &str) {
+    match pointer.split_once("/*") {
+        Some((head, tail)) => {
+            if let Some(Value::Array(items)) = value.pointer_mut(head) {
+                for item in items {
+                    redact_at(item, tail);
+                }
+            }
+        }
+        None => {
+            if let Some(v) = value.pointer_mut(pointer)
+                && !v.is_null()
+            {
+                wipe(v);
+                *v = Value::String(REDACTED.to_string());
+            }
         }
     }
 }
@@ -286,6 +302,22 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[test]
+    fn redact_expands_a_wildcard_over_array_elements() {
+        let mut v = json!({"devices": [
+            {"attributes": {"dtype": "DISPLAY", "password": "p1"}},
+            {"attributes": {"dtype": "DISK"}},
+            {"attributes": {"dtype": "DISPLAY", "password": "p2"}}
+        ]});
+        redact(&mut v, &["/devices/*/attributes/password"]);
+        assert_eq!(v["devices"][0]["attributes"]["password"], REDACTED);
+        assert!(v["devices"][1]["attributes"].get("password").is_none());
+        assert_eq!(v["devices"][2]["attributes"]["password"], REDACTED);
+        let mut none = json!({"devices": []});
+        redact(&mut none, &["/devices/*/attributes/password"]);
+        assert_eq!(none, json!({"devices": []}));
     }
 
     #[test]

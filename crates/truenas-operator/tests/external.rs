@@ -65,7 +65,28 @@ async fn observe_queries_by_identity_and_returns_the_first_entry() {
     assert!(Dataset::observe(&cx, "tank/other").await.unwrap().is_none());
     assert_eq!(
         params(&m, "pool.dataset.query")[0],
-        vec![json!([["id", "=", "tank/media"]]), json!({})]
+        vec![
+            json!([["id", "=", "tank/media"]]),
+            json!({"extra": {"retrieve_children": false}})
+        ],
+        "a dataset is queried without its child tree, which would otherwise land in status"
+    );
+}
+
+#[tokio::test]
+async fn find_queries_a_dataset_without_its_children() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.query", |_| Reply::ok(json!([])));
+    let cx = context(&m).await;
+    assert!(
+        Dataset::find(&cx, &json!({"name": "tank/media"}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        params(&m, "pool.dataset.query")[0][1],
+        json!({"extra": {"retrieve_children": false}})
     );
 }
 

@@ -161,6 +161,8 @@ struct KindEntry {
     #[serde(default)]
     match_by: Vec<String>,
     delete_options: Option<String>,
+    /// `extra` query options sent with every read of a collection kind.
+    query_extra: Option<toml::Table>,
 }
 
 #[derive(serde::Deserialize)]
@@ -228,6 +230,8 @@ struct Built {
     compare: Vec<(String, String)>,
     secret_body: Vec<String>,
     secret_entry: Vec<String>,
+    /// Top-level body fields the update method does not take.
+    create_only: Vec<String>,
     refs: Vec<BuiltRef>,
     parent: Option<String>,
     doc: String,
@@ -326,7 +330,9 @@ fn build_kind(
         body_method["name"]
     );
 
-    // Update-only properties join the body, so one `forProvider` covers both calls.
+    // Update-only properties join the body, so one `forProvider` covers both calls; the
+    // create-only ones are remembered, so a changed secret under them is never sent as an update.
+    let mut create_only = Vec::new();
     if let (Some(_), Some(u)) = (create, update) {
         let index = u["schemas"]["accepts"]["properties"]
             .as_object()
@@ -337,6 +343,11 @@ fn build_kind(
                 let target = body["properties"]
                     .as_object_mut()
                     .expect("body has properties");
+                create_only = target
+                    .keys()
+                    .filter(|name| !props.contains_key(*name))
+                    .map(|name| format!("/{name}"))
+                    .collect();
                 for (name, schema) in props {
                     target.entry(name.clone()).or_insert_with(|| schema.clone());
                 }
@@ -547,6 +558,7 @@ fn build_kind(
         compare: compare.into_iter().collect(),
         secret_body,
         secret_entry,
+        create_only,
         refs,
         parent,
         doc,
@@ -554,8 +566,9 @@ fn build_kind(
 }
 
 /// JSON pointers of the secret-valued fields under an entry model, following `$ref`s and the
-/// members of unions (a `oneOf` over device models yields each variant's secret). Arrays are
-/// not descended: a pointer cannot name every element, and no entry needs it yet.
+/// members of unions (a `oneOf` over device models yields each variant's secret). An array's
+/// items are descended under a `*` segment, which `secrets::redact` expands over every element
+/// (a VM entry lists its devices, display passwords included).
 fn entry_secrets(
     schema: &Value,
     model: Option<&str>,
@@ -580,6 +593,19 @@ fn entry_secrets(
         for m in schema[key].as_array().into_iter().flatten() {
             entry_secrets(m, model, defs, secret_fields, path, stack, out);
         }
+    }
+    if let Some(items) = schema.get("items")
+        && schema["type"] == "array"
+    {
+        entry_secrets(
+            items,
+            None,
+            defs,
+            secret_fields,
+            &format!("{path}/*"),
+            stack,
+            out,
+        );
     }
     if let Some(props) = schema["properties"].as_object() {
         for (field, prop) in props {
@@ -1196,6 +1222,16 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
         "    const SECRET_ENTRY: &'static [&'static str] = {};\n",
         str_slice(&b.secret_entry)
     ));
+    s.push_str(&format!(
+        "    const CREATE_ONLY: &'static [&'static str] = {};\n",
+        str_slice(&b.create_only)
+    ));
+    if let Some(extra) = &k.query_extra {
+        let extra = serde_json::to_string(extra).expect("a TOML table is JSON");
+        s.push_str(&format!(
+            "    fn query_options() -> serde_json::Value {{\n        serde_json::json!({{\"extra\": {extra}}})\n    }}\n"
+        ));
+    }
     s.push_str(&format!(
         "    const REFS: &'static [Ref] = &[{}];\n",
         refs.join(", ")

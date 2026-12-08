@@ -302,6 +302,7 @@ pub fn drift_with_secrets<K: External>(
     if secrets_changed(previous, applied) {
         for pointer in K::SECRET_BODY {
             if desired.pointer(pointer).is_some_and(|v| !v.is_null())
+                && !create_only::<K>(pointer)
                 && !drift.iter().any(|d| d == pointer)
             {
                 drift.push((*pointer).to_string());
@@ -309,6 +310,29 @@ pub fn drift_with_secrets<K: External>(
         }
     }
     drift
+}
+
+/// The secret fields a changed Secret would set but the update method cannot take (a
+/// dataset's encryption is fixed at create): reported in a condition, never sent.
+pub fn unsendable_secrets<K: External>(
+    desired: &Value,
+    previous: &[AppliedSecret],
+    applied: &[AppliedSecret],
+) -> Vec<String> {
+    if !secrets_changed(previous, applied) {
+        return Vec::new();
+    }
+    K::SECRET_BODY
+        .iter()
+        .filter(|p| desired.pointer(p).is_some_and(|v| !v.is_null()) && create_only::<K>(p))
+        .map(|p| (*p).to_string())
+        .collect()
+}
+
+fn create_only<K: Kind>(pointer: &str) -> bool {
+    K::CREATE_ONLY
+        .iter()
+        .any(|c| pointer == *c || pointer.starts_with(&format!("{c}/")))
 }
 
 /// An observed box object as `status.atProvider` may show it: secret fields redacted.
@@ -529,7 +553,20 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result
         }
         Step::InSync => {
             conditions.push(ready());
-            conditions.push(in_sync());
+            let unsendable = unsendable_secrets::<K>(&desired, obj.applied_secrets(), &applied);
+            conditions.push(if unsendable.is_empty() {
+                in_sync()
+            } else {
+                Condition::new(
+                    ConditionType::UpToDate,
+                    true,
+                    Reason::InSync,
+                    format!(
+                        "a referenced Secret changed but {} is set at create only; the box keeps its value",
+                        summarize(&unsendable)
+                    ),
+                )
+            });
         }
         Step::Update { id, drift } => {
             let updated = K::update(&cx, &id, update_body(&desired, &drift)).await?;
@@ -1079,6 +1116,24 @@ mod tests {
             vec!["/password".to_string()],
             "a Secret never sent is sent"
         );
+    }
+
+    #[test]
+    fn a_create_only_secret_is_never_resent() {
+        // A Dataset's passphrase cannot go through `pool.dataset.update`: a rotated Secret
+        // behind it is reported, not sent as an update the box would refuse forever.
+        let desired = json!({"name": "tank/vault", "encryption_options": {"passphrase": "pw2"}});
+        let observed = json!({"id": "tank/vault", "name": "tank/vault"});
+        let v2 = vec![AppliedSecret {
+            name: "vault-passphrase".into(),
+            resource_version: "2".into(),
+        }];
+        assert!(drift_with_secrets::<Dataset>(&desired, &observed, &[], &v2).is_empty());
+        assert_eq!(
+            unsendable_secrets::<Dataset>(&desired, &[], &v2),
+            vec!["/encryption_options/passphrase".to_string()]
+        );
+        assert!(unsendable_secrets::<Dataset>(&desired, &v2, &v2).is_empty());
     }
 
     #[test]

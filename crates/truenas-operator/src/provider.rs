@@ -221,7 +221,9 @@ pub async fn reconcile_provider_config(
 ) -> Result<Action, Error> {
     let namespace = config.namespace().unwrap_or_default();
     let name = config.name_any();
-    ctx.providers.forget(&namespace, &name);
+    // The cached client is kept: `context` rebuilds it when the ProviderConfig or its Secret
+    // changes, and the client reconnects by itself, so `describe` on it is the reachability
+    // check. Closing it here would fail every managed reconcile in flight.
     let api: Api<ProviderConfig> = Api::namespaced(ctx.kube.clone(), &namespace);
     let existing = config
         .status
@@ -291,4 +293,100 @@ pub async fn reconcile_provider_config(
     };
     write_status(&api, &name, serde_json::to_value(status)?).await?;
     Ok(Action::requeue(requeue))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{Request, Response};
+    use k8s_openapi::ByteString;
+    use kube::client::Body;
+    use serde_json::json;
+    use tower::service_fn;
+    use truenas_mock::{MockBox, Reply, TEST_KEY};
+
+    use super::*;
+    use crate::crd::{ProviderConfigSpec, SecretKeyRef};
+
+    fn provider_config(url: &str) -> ProviderConfig {
+        let mut config = ProviderConfig::new(
+            "box",
+            ProviderConfigSpec {
+                url: url.to_string(),
+                username: "admin".into(),
+                api_key_secret_ref: SecretKeyRef {
+                    name: "box-key".into(),
+                    key: "api-key".into(),
+                },
+                insecure_skip_verify: false,
+                ca_bundle: None,
+            },
+        );
+        config.metadata.namespace = Some("ns".into());
+        config.metadata.resource_version = Some("1".into());
+        config
+    }
+
+    /// A kube API serving one ProviderConfig and its Secret, both at a fixed resourceVersion,
+    /// and accepting every status patch.
+    fn fake_kube(url: &str) -> kube::Client {
+        let url = url.to_string();
+        let service = service_fn(move |req: Request<Body>| {
+            let url = url.clone();
+            async move {
+                let path = req.uri().path().to_string();
+                let body = if path.contains("/secrets/") {
+                    let mut secret = KubeSecret::default();
+                    secret.metadata.name = Some("box-key".into());
+                    secret.metadata.namespace = Some("ns".into());
+                    secret.metadata.resource_version = Some("1".into());
+                    secret.data = Some(
+                        [(
+                            "api-key".to_string(),
+                            ByteString(TEST_KEY.as_bytes().to_vec()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    );
+                    serde_json::to_vec(&secret)
+                } else {
+                    serde_json::to_vec(&provider_config(&url))
+                };
+                let response = Response::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.expect("test objects serialize")))
+                    .expect("response builds");
+                Ok::<_, std::convert::Infallible>(response)
+            }
+        });
+        kube::Client::new(service, "ns")
+    }
+
+    #[tokio::test]
+    async fn a_provider_tick_keeps_the_cached_client() {
+        let m = MockBox::start().await;
+        m.on("system.version", |_| Reply::ok(json!("TrueNAS-25.10.5")));
+        m.on("system.info", |_| {
+            Reply::ok(json!({"hostname": "nas.example.test"}))
+        });
+        let ctx = Arc::new(Context::new(fake_kube(&m.url()), Duration::from_secs(300)));
+        let config = Arc::new(provider_config(&m.url()));
+        // A managed reconcile already holds a client for this provider.
+        ctx.providers
+            .context(&ctx.kube, "ns", "box")
+            .await
+            .expect("first client");
+        reconcile_provider_config(config.clone(), ctx.clone())
+            .await
+            .expect("tick");
+        reconcile_provider_config(config, ctx.clone())
+            .await
+            .expect("second tick");
+        assert_eq!(
+            m.received_for("auth.login_ex").len(),
+            1,
+            "the ProviderConfig tick must reuse the client the reconciles share, not rebuild it"
+        );
+        assert_eq!(m.received_for("system.version").len(), 2);
+    }
 }

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use truenas_operator::{
     crd::Managed,
     kind::{Identity, Kind, Mode},
-    kinds::{Dataset, Group, RefKind, SshSettings, User, VmDevice, crds},
+    kinds::{Dataset, Group, RefKind, SshSettings, User, VirtualMachine, VmDevice, crds},
 };
 
 fn crd<K: Managed>() -> Value {
@@ -183,6 +183,33 @@ fn secret_pointers_are_nested() {
     // The display device's password sits inside the `attributes` union.
     assert_eq!(VmDevice::SECRET_BODY, ["/attributes/password"]);
     assert_eq!(VmDevice::SECRET_ENTRY, ["/attributes/password"]);
+    // The entry carries the password hashes the box keeps for the user.
+    assert!(
+        User::SECRET_ENTRY.contains(&"/unixhash"),
+        "{:?}",
+        User::SECRET_ENTRY
+    );
+    assert!(
+        User::SECRET_ENTRY.contains(&"/smbhash"),
+        "{:?}",
+        User::SECRET_ENTRY
+    );
+    // A VM entry lists its devices, display passwords included.
+    assert_eq!(
+        VirtualMachine::SECRET_ENTRY,
+        ["/devices/*/attributes/password"]
+    );
+    // `pool.dataset.update` takes no encryption options: they are set at create only.
+    assert!(
+        Dataset::CREATE_ONLY.contains(&"/encryption_options"),
+        "{:?}",
+        Dataset::CREATE_ONLY
+    );
+    assert!(
+        !User::CREATE_ONLY.contains(&"/password"),
+        "{:?}",
+        User::CREATE_ONLY
+    );
     let attrs = &for_provider_schema::<VmDevice>()["properties"]["attributes"]["properties"];
     assert_eq!(attrs["password"]["maxLength"], 0);
     assert_eq!(attrs["passwordSecretRef"]["type"], "object");
