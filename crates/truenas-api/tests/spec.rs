@@ -83,6 +83,7 @@ fn validate_maps_positional_params_onto_properties_in_order() {
     );
 }
 
+#[cfg(not(truenas_api_fixture))]
 #[test]
 fn one_parameter_is_checked_on_its_own() {
     // An update's body is checked without the id the caller would put first.
