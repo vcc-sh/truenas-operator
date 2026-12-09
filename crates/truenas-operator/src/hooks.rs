@@ -9,7 +9,9 @@ pub async fn run(cx: &ExternalContext, hook: Hook) -> Result<(), Error> {
     let result = match hook {
         Hook::UiRestart => {
             cx.client
-                .call_raw("system.general.ui_restart", vec![json!({"delay": 0})])
+                // The API's default delay (3 s) lets this reply arrive before the UI that
+                // proxies the WebSocket goes down; `delay: 0` raced it.
+                .call_raw("system.general.ui_restart", vec![json!({})])
                 .await
         }
         Hook::ServiceReload(service) => {

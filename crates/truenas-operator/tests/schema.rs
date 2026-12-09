@@ -5,7 +5,7 @@ use truenas_operator::{
     crd::Managed,
     kind::{Hook, Identity, Kind, Mode},
     kinds::{
-        Dataset, Group, RefKind, SshSettings, StaticRoute, SystemGeneralSettings, User,
+        ApiKey, Dataset, Group, RefKind, SshSettings, StaticRoute, SystemGeneralSettings, User,
         VirtualMachine, VmDevice, crds,
     },
 };
@@ -164,6 +164,15 @@ fn zfs_properties_are_inferred() {
     assert!(Dataset::COMPARE.contains(&("/volsize", Mode::ZfsProperty)));
     assert!(!Dataset::COMPARE.iter().any(|(p, _)| *p == "/name"));
     assert!(User::COMPARE.contains(&("/group", Mode::IdOf)));
+    // The one `format: date-time` body field: the box reports it as `{"$date": ms}`.
+    assert!(
+        ApiKey::COMPARE.contains(&(
+            "/expires_at",
+            Mode::Normalized(truenas_operator::kind::Normalizer::DateTime)
+        )),
+        "{:?}",
+        ApiKey::COMPARE
+    );
 }
 
 #[test]
@@ -267,8 +276,12 @@ fn observe_only_schema_admits_observe_alone() {
     // A kind whose correct hook is not implemented admits `Observe` and nothing else, in the
     // schema the API server enforces and in the constant the reconciler checks.
     const { assert!(StaticRoute::OBSERVE_ONLY) };
-    let items = &spec_schema::<StaticRoute>()["properties"]["managementPolicies"]["items"];
+    let policies = &spec_schema::<StaticRoute>()["properties"]["managementPolicies"];
+    let items = &policies["items"];
     assert_eq!(items["enum"], json!(["Observe"]), "{items}");
+    // The API server validates a schema default against the schema: `["*"]` would make the CRD
+    // itself invalid, and an omitted field would default to a policy the kind refuses.
+    assert_eq!(policies["default"], json!(["Observe"]), "{policies}");
     const { assert!(!Dataset::OBSERVE_ONLY) };
     let items = &spec_schema::<Dataset>()["properties"]["managementPolicies"]["items"];
     assert!(items["enum"].as_array().unwrap().len() > 1, "{items}");

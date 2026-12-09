@@ -211,7 +211,7 @@ pub fn restrict_observe_only(
         return crd;
     }
     for version in &mut crd.spec.versions {
-        let Some(items) = version
+        let Some(policies) = version
             .schema
             .as_mut()
             .and_then(|s| s.open_api_v3_schema.as_mut())
@@ -219,11 +219,13 @@ pub fn restrict_observe_only(
             .and_then(|p| p.get_mut("spec"))
             .and_then(|s| s.properties.as_mut())
             .and_then(|p| p.get_mut("managementPolicies"))
-            .and_then(|m| m.items.as_mut())
         else {
             continue;
         };
-        if let JSONSchemaPropsOrArray::Schema(schema) = items {
+        // The API server checks a default against its schema, so the default must move with
+        // the enum; it also makes an omitted field mean the one policy the kind accepts.
+        policies.default = Some(JSON(serde_json::json!(["Observe"])));
+        if let Some(JSONSchemaPropsOrArray::Schema(schema)) = policies.items.as_mut() {
             schema.enum_ = Some(vec![JSON(serde_json::json!("Observe"))]);
         }
     }

@@ -5,8 +5,10 @@
 # `parent` prefixes `name` with the parent's external name), `secrets` (dotted body fields that
 # come from a `…SecretRef`), `unordered` (lists the box stores as sets), `ignore` (body fields
 # the entry never shows), `compare` (`zfs-property`, `id-of`, `normalized:path|casefold|size|san`,
-# `custom`; ZFS properties are inferred), `match_by` (entry fields that identify an adopted
-# object) and `delete_options` (the delete method's options model, as a pin). An identity of
+# `custom`; ZFS properties and `format: date-time` fields are inferred), `match_by` (entry fields
+# that identify an adopted object), `delete_options` (the delete method's options model, as a
+# pin), `update_full` (the update method refuses a partial body: send the whole `forProvider`),
+# `observe_only` (the reason the kind admits no write) and `after_update` (hooks). An identity of
 # `custom` keeps the kind out of the generator; its code is hand-written. Groups become `<group>.truenas.vcc.sh`.
 
 # --- storage -----------------------------------------------------------------------

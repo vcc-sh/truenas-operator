@@ -673,8 +673,12 @@ pub fn cleanup_decision(
     policies: &ManagementPolicies,
     data_bearing: bool,
     delete_options: Option<&Value>,
+    observe_only: bool,
 ) -> Cleanup {
     match policy {
+        // An observe-only kind never writes, a delete included, whatever a CRD edited past its
+        // schema let through; orphaning (rather than an error) lets the resource go.
+        _ if observe_only => Cleanup::Orphan,
         DeletionPolicy::Orphan => Cleanup::Orphan,
         DeletionPolicy::Delete if !policies.allows(ManagementPolicy::Delete) => Cleanup::Orphan,
         DeletionPolicy::Delete if data_bearing && delete_options.is_none() => Cleanup::Refuse,
@@ -693,6 +697,7 @@ async fn cleanup<K: External>(obj: &K, cc: &Controlled<K>) -> Result<Action, Err
         obj.management_policies(),
         K::DATA_BEARING,
         options.as_ref(),
+        K::OBSERVE_ONLY,
     ) {
         Cleanup::Orphan => debug!("orphaning box object"),
         Cleanup::Refuse => return Err(Error::DeleteOptionsRequired),
@@ -1094,7 +1099,7 @@ mod tests {
     #[test]
     fn data_bearing_delete_without_options_is_refused() {
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &all(), true, None),
+            cleanup_decision(DeletionPolicy::Delete, &all(), true, None, false),
             Cleanup::Refuse
         );
     }
@@ -1106,7 +1111,8 @@ mod tests {
                 DeletionPolicy::Delete,
                 &all(),
                 true,
-                Some(&json!({"recursive": false}))
+                Some(&json!({"recursive": false})),
+                false
             ),
             Cleanup::Delete(Some(json!({"recursive": false})))
         );
@@ -1115,16 +1121,22 @@ mod tests {
     #[test]
     fn orphan_never_deletes_and_non_data_bearing_needs_no_options() {
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Orphan, &all(), true, Some(&json!({}))),
+            cleanup_decision(
+                DeletionPolicy::Orphan,
+                &all(),
+                true,
+                Some(&json!({})),
+                false
+            ),
             Cleanup::Orphan
         );
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &all(), false, None),
+            cleanup_decision(DeletionPolicy::Delete, &all(), false, None, false),
             Cleanup::Delete(None)
         );
         let observe = ManagementPolicies(vec![ManagementPolicy::Observe]);
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &observe, false, None),
+            cleanup_decision(DeletionPolicy::Delete, &observe, false, None, false),
             Cleanup::Orphan,
             "Delete not in the policies orphans"
         );
@@ -1192,12 +1204,31 @@ mod tests {
         // `iscsi.extent.delete [id, remove]`: the option is one boolean, present is the gate.
         let policies = all();
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &policies, true, Some(&json!(false))),
+            cleanup_decision(
+                DeletionPolicy::Delete,
+                &policies,
+                true,
+                Some(&json!(false)),
+                false
+            ),
             Cleanup::Delete(Some(json!(false)))
         );
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &policies, true, None),
+            cleanup_decision(DeletionPolicy::Delete, &policies, true, None, false),
             Cleanup::Refuse
+        );
+    }
+
+    #[test]
+    fn observe_only_kind_is_never_deleted_from_the_box() {
+        // Even with Delete allowed and asked for: the finalizer path writes nothing either.
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &all(), false, None, true),
+            Cleanup::Orphan
+        );
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &all(), true, Some(&json!({})), true),
+            Cleanup::Orphan
         );
     }
 

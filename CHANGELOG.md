@@ -103,6 +103,14 @@ one version.
   tasks compare `credentials` by id; a certificate's `san` matches with or without its `DNS:`
   prefix (`normalized:san`) and an extent's `filesize` as a size. 67 of the 82 kinds are
   `verified` in the coverage table; the 15 that stay `implemented` say why in the README.
+- From the whole-branch review: an observe-only kind's CRD defaults `managementPolicies` to
+  `["Observe"]` (a default outside the enum makes the CRD itself invalid) and its resources are
+  orphaned on deletion whatever the policies say; an `App`'s compose is compared as the box's
+  YAML 1.1 reader parses it (`yes`, `53:53`, `0755`), so a plain scalar is not drift and the app
+  is not redeployed every poll; `format: date-time` body fields (`ApiKey.expires_at`) compare as
+  instants across the RFC 3339 and `{"$date": ms}` encodings (`normalized:datetime`, inferred);
+  an unordered list matches its most specific desired items first; the UI restart hook uses the
+  API's default delay so its reply arrives before the UI goes down.
 - A closed empty object inside a union (`EmptyDict`, the "nothing configured" member of
   `MailSettings.oauth`) no longer makes the merged schema opaque, so the OAuth secret fields
   keep their `…SecretRef` siblings.

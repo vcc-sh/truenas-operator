@@ -69,6 +69,10 @@ pub enum Normalizer {
     /// A subject alternative name without its `DNS:`/`IP:`/`email:`/`URI:` type prefix (the box
     /// returns `DNS:host` for a `san` written as `host`).
     San,
+    /// An RFC 3339 string or the middleware's `{"$date": ms}` to milliseconds since the epoch
+    /// (the box reports every timestamp in the second form). Inferred for `format: date-time`
+    /// body fields.
+    DateTime,
 }
 
 /// A `…Ref`/`…Refs` sibling of a `forProvider` field.

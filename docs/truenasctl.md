@@ -29,6 +29,11 @@ export TRUENAS_API_KEY_FILE=~/.config/truenasctl/key
 Make the key in the TrueNAS UI under Credentials → Users → the user → API Keys. Scope the user's
 roles to what the key will do; `call --roles` (below) tells you what a method needs.
 
+!!! warning "Never over plain HTTP"
+    TrueNAS revokes an API key the first time it is used over an insecure transport (an
+    `http://` URL), with an alert saying so; the key must then be renewed or replaced. Use
+    `https://` always, with `--insecure` for a factory self-signed certificate.
+
 ## `info`
 
 ```sh

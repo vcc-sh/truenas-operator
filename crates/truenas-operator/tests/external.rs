@@ -352,7 +352,7 @@ async fn ui_restart_follows_a_successful_update_only() {
     assert_eq!(updated["ui_port"], 8080);
     assert_eq!(
         params(&m, "system.general.ui_restart"),
-        vec![vec![json!({"delay": 0})]]
+        vec![vec![json!({})]]
     );
     assert!(
         update_with_hooks::<SystemGeneralSettings>(&cx, "system.general", json!({"ui_port": 1}))

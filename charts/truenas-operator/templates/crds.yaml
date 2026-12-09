@@ -18851,7 +18851,7 @@ spec:
                 type: object
               managementPolicies:
                 default:
-                - '*'
+                - Observe
                 description: |-
                   What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
                   `Delete`. `["Observe"]` adopts and reports without ever writing.
@@ -19041,7 +19041,7 @@ spec:
                 type: object
               managementPolicies:
                 default:
-                - '*'
+                - Observe
                 description: |-
                   What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
                   `Delete`. `["Observe"]` adopts and reports without ever writing.
@@ -19289,7 +19289,7 @@ spec:
                 type: object
               managementPolicies:
                 default:
-                - '*'
+                - Observe
                 description: |-
                   What the operator may do: `["*"]`, or any of `Observe`, `Create`, `Update`,
                   `Delete`. `["Observe"]` adopts and reports without ever writing.

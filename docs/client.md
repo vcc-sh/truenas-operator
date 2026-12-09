@@ -21,7 +21,7 @@ let client = Client::builder(
 ```
 
 `Endpoint` is scheme, host and port only; the API path is the crate's. Connecting opens one
-WebSocket to `/api/v25.10.5` and runs the same handshake the official client runs:
+WebSocket to `/api/v25.10.5` and runs this handshake:
 `core.set_options` (`legacy_jobs: true`, so a job method answers with its id at once and the
 result arrives through `core.get_jobs`; without it the box blocks until the job ends and the id a
 restarted caller resumes from is never seen), `auth.login_ex` with `API_KEY_PLAIN`, then

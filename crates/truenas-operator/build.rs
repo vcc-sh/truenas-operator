@@ -416,11 +416,19 @@ fn build_kind(
         );
     }
 
-    // Comparison modes: inferred ZFS properties, then the overlay's own.
+    // Comparison modes: inferred ZFS properties and timestamps, then the overlay's own.
     let mut compare: BTreeMap<String, String> = BTreeMap::new();
     for (name, schema) in &entry_props {
         if has(name) && is_zfs_property(schema, entry_defs) {
             compare.insert(format!("/{name}"), "Mode::ZfsProperty".into());
+        }
+    }
+    for (name, schema) in body["properties"].as_object().into_iter().flatten() {
+        if is_date_time(schema) {
+            compare.insert(
+                format!("/{name}"),
+                "Mode::Normalized(crate::kind::Normalizer::DateTime)".into(),
+            );
         }
     }
     for (field, mode) in &k.compare {
@@ -430,7 +438,7 @@ fn build_kind(
             "id-of" => Some("Mode::IdOf".to_string()),
             "custom" => Some("Mode::Custom".to_string()),
             other => match other.strip_prefix("normalized:") {
-                Some(n @ ("path" | "casefold" | "size" | "san")) => Some(format!(
+                Some(n @ ("path" | "casefold" | "size" | "san" | "datetime")) => Some(format!(
                     "Mode::Normalized(crate::kind::Normalizer::{})",
                     n.to_upper_camel_case()
                 )),
@@ -651,6 +659,16 @@ fn entry_secrets(
 
 fn pointer_of(dotted: &str) -> String {
     format!("/{}", dotted.replace('.', "/"))
+}
+
+/// A body field the API declares as `format: date-time`, directly or as one branch of a
+/// nullable union; the box reports it as `{"$date": ms}`.
+fn is_date_time(schema: &Value) -> bool {
+    let one = |s: &Value| s["type"] == "string" && s["format"] == "date-time";
+    one(schema)
+        || schema["anyOf"]
+            .as_array()
+            .is_some_and(|branches| branches.iter().any(one))
 }
 
 /// An entry field is a ZFS property when it points at a model carrying `rawvalue`, `parsed`

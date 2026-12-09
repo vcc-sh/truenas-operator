@@ -199,7 +199,9 @@ managed; TrueNAS's catalog is the place for those.
 
 A reconcile resolves the provider, builds the desired body (references and Secrets resolved),
 observes the box object by external name (or finds it by the identifying fields), compares, and
-acts as the policies allow. Updates send only the fields that differ. An in-sync resource is
+acts as the policies allow. Updates send only the fields that differ, except for the kinds whose
+update method refuses a partial body (`MailSettings`, `UpsSettings`, `AlertService`; `update_full`
+in the overlay), which send the whole `forProvider`. An in-sync resource is
 re-checked every `--poll-interval` (default `5m`); a change to the resource, to a resource it
 references, or to its `ProviderConfig` reconciles it at once. A failed reconcile is retried
 with exponential backoff from 5 s to 10 min; a create whose job is still running is checked
@@ -207,8 +209,9 @@ every 30 s.
 
 Comparing is field by field over the desired body: ZFS properties compare their parsed value
 and `INHERIT` against the entry's `source`; lists the box stores as sets (`groups`, `networks`,
-`bindip`) compare unordered; sizes compare as bytes. A field the kind marks `custom` is
-compared by its own code (`SystemService.running`).
+`bindip`) compare unordered; sizes compare as bytes; timestamps compare as instants whether
+written as RFC 3339 or reported as the middleware's `{"$date": ms}`. A field the kind marks
+`custom` is compared by its own code (`SystemService.running`, an `App`'s compose).
 
 ## Running outside a cluster
 
