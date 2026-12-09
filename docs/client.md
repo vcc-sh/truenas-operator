@@ -1,8 +1,11 @@
 # The `truenas-api` client
 
+The transport the operator and `truenasctl` share; usable on its own. How the operator uses it
+is on the [Architecture](architecture.md) page.
+
 How the hand-written transport under the generated types behaves: what a call does, what a
 job does, what happens when the connection drops, and what the metrics mean. The generated
-surface (`types`, `op`) is described in [`crates/truenas-api/README.md`](../crates/truenas-api/README.md).
+surface (`types`, `op`) is described in [`crates/truenas-api/README.md`](https://github.com/vcc-sh/truenas-operator/blob/master/crates/truenas-api/README.md).
 
 ## Connecting
 

@@ -1,5 +1,5 @@
 # Checks on every pull request and on master. Nothing here publishes; see publish.yml for the
-# image, chart, binaries and release.
+# image, chart, binaries and release, and the `docs` job below for the documentation site.
 name: CI
 
 on:
@@ -101,3 +101,41 @@ jobs:
       # The release workflow turns this version's CHANGELOG.md section into the chart's changelog
       # annotation; a version bump without its entry fails here instead of at tag time.
       - run: scripts/chart-changes.py "$(awk '$1 == "version:" {print $2}' charts/truenas-operator/Chart.yaml)" --check
+
+  # Documentation site: the CRD reference comes from crdoc, the JSON schemas from
+  # scripts/crd-schemas.py, both generated here and never committed. Built strictly on every
+  # run; deployed to GitHub Pages from master by the job after it.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r docs/requirements.txt
+      - run: python3 -I scripts/tests/crd_schemas_test.py
+      - name: CRD reference
+        run: |
+          sed -e '/^{{/d' charts/truenas-operator/templates/crds.yaml > /tmp/crds.yaml
+          docker run --rm -v /tmp/crds.yaml:/crds.yaml:ro -v "$PWD/docs:/docs" \
+            ghcr.io/fybrik/crdoc:0.6.2 --resources /crds.yaml --output /docs/reference.md
+          sudo chown "$(id -u)" docs/reference.md
+      - run: python3 -I scripts/crd-schemas.py charts/truenas-operator/templates/crds.yaml docs/
+      - run: mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [docs]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -9,27 +9,20 @@ reviewed in pull requests, applied with `kubectl` or Argo CD or Flux, and kept i
 box by an operator that notices drift. Actions that are not state (a scrub, a replication run)
 are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
 
-**Status: pre-alpha, no release yet.** The project is built in milestones, in the open.
-Milestone 1 is done: `truenas-api` carries types and one operation per method for the whole
-API, generated from the middleware's own dump, with secret-valued fields typed so they cannot be
-printed; [`docs/coverage.md`](docs/coverage.md) lists every API service, which resource kind
-covers it, and how far along it is. That table is the honest status of the project at any
-moment. Milestone 2 is done: the client speaks the box's JSON-RPC over one WebSocket, logs in
-with an API key, follows jobs, reconnects with backoff and exports metrics
-([`docs/client.md`](docs/client.md)); `truenasctl` puts it in a shell, checking every call
-against the API document before sending it ([`docs/truenasctl.md`](docs/truenasctl.md)).
-Milestone 3 is done: the operator reconciles the first fourteen kinds (datasets, snapshot and
-replication tasks, SMB and NFS shares and settings, users, groups, cron tasks, SSH settings,
-services, virtual machines and their devices) with Crossplane's management and deletion
-policies, references between resources, write-only secrets and a Helm chart
-([`docs/operator.md`](docs/operator.md), [`docs/roles.md`](docs/roles.md),
-[`docs/metrics.md`](docs/metrics.md)); all fourteen are verified against a TrueNAS 25.10 VM.
-Milestone 4 is done: the whole surface, 82 kinds, reconciles; 67 are verified against the VM
-and 15 are implemented but not exercised there (failover, Fibre Channel, KMIP, TrueCommand,
-JBOFs, IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS
-with no driver, a registry with no credentials, TrueNAS Connect). Milestone 5 is done: an
-existing box is adopted with `truenasctl export` and `truenasctl import`, which write resources
-that observe before they manage. The first release follows milestone 6.
+**Status: pre-release.** All 82 kinds reconcile; 67 are verified against a TrueNAS 25.10 VM and
+15 are implemented but not exercised there (failover, Fibre Channel, KMIP, TrueCommand, JBOFs,
+IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS with no
+driver, a registry with no credentials, TrueNAS Connect). An existing box is adopted with
+`truenasctl export` and `truenasctl import`, which write resources that observe before they
+manage. [`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
+
+**Documentation: <https://vcc-sh.github.io/truenas-operator/>**: getting started, architecture,
+examples, secrets, operating, the CRD reference and JSON schemas for editors.
+
+```sh
+helm install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
+  --namespace truenas-system --create-namespace
+```
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
 crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource
@@ -51,12 +44,7 @@ iXsystems, Inc.
 | `crates/truenas-mock` | A mock box for the tests (not published) |
 | `crates/truenas-operator` | The operator: generated kinds from `kinds.toml`, the reconciler, `crds` and `run` |
 | `charts/truenas-operator` | The Helm chart: CRDs, Deployment, RBAC, optional ServiceMonitor |
-| `docs/client.md` | How the client behaves: calls, jobs, reconnecting, metrics |
-| `docs/truenasctl.md` | The CLI guide, exit codes, the `--roles` workflow |
-| `docs/coverage.md` | The resource surface and its status (generated) |
-| `docs/operator.md` | Resources, policies, references, secrets, deletion, annotations |
-| `docs/roles.md` | The API key roles each kind needs (generated) |
-| `docs/metrics.md` | The operator's metrics |
+| `docs/` | The documentation site's pages (mkdocs); `coverage.md` and `roles.md` are generated |
 
 See `AGENTS.md` for how to work in the repository.
 
