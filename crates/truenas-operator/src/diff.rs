@@ -60,6 +60,8 @@ pub enum Action {
     InSync,
     Missing,
     Waiting,
+    /// No lookup is possible: no external-name annotation and nothing to match by.
+    Undecidable,
     Paused,
     Removed,
     Error,
@@ -83,6 +85,10 @@ pub struct Removal {
     /// output.
     #[serde(skip)]
     pub no_delete_method: bool,
+    /// The object could not be looked up (no external-name annotation in git and nothing to
+    /// match it by): the outcome is the one that applies if it exists.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unverified: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -117,7 +123,7 @@ impl Row {
             Action::Update | Action::Drift => '~',
             Action::InSync => '=',
             Action::Missing | Action::Error => '!',
-            Action::Waiting => '?',
+            Action::Waiting | Action::Undecidable => '?',
             Action::Paused => '.',
             Action::Removed => '-',
         }
@@ -131,6 +137,7 @@ pub struct Summary {
     pub drift: usize,
     pub missing: usize,
     pub waiting: usize,
+    pub undecidable: usize,
     pub paused: usize,
     pub removed: usize,
     pub destroy: usize,
@@ -157,6 +164,7 @@ impl Plan {
                 Action::InSync => s.in_sync += 1,
                 Action::Missing => s.missing += 1,
                 Action::Waiting => s.waiting += 1,
+                Action::Undecidable => s.undecidable += 1,
                 Action::Paused => s.paused += 1,
                 Action::Error => s.errors += 1,
                 Action::Removed => {
@@ -334,6 +342,7 @@ fn gone<K: Kind>() -> Removal {
         data_bearing: K::DATA_BEARING,
         delete_options: None,
         no_delete_method: K::METHODS.delete.is_none(),
+        unverified: false,
     }
 }
 
@@ -362,11 +371,23 @@ fn removal_decision<K: Managed + Kind>(obj: &K) -> Result<Removal, Error> {
         data_bearing,
         delete_options,
         no_delete_method,
+        unverified: false,
     })
 }
 
 /// The row message for a removal (the CLI prefixes `removed: `).
 pub fn removal_message(external: &str, r: &Removal) -> String {
+    let message = cleanup_message(external, r);
+    if r.unverified {
+        format!(
+            "if the object exists on the box: {message}; git lacks the external-name annotation"
+        )
+    } else {
+        message
+    }
+}
+
+fn cleanup_message(external: &str, r: &Removal) -> String {
     match r.cleanup {
         CleanupKind::Gone => "nothing on the box".to_owned(),
         CleanupKind::Orphan if r.no_delete_method => {
@@ -699,6 +720,7 @@ async fn row_for<K: External>(
         not_compared,
         external,
         observed,
+        unfindable,
     } = match look_up(&obj, resolver, cx).await {
         Ok(looked) => looked,
         Err(crate::Error::UnresolvedRef { kind, name }) => {
@@ -716,6 +738,21 @@ async fn row_for<K: External>(
         Err(e) if is_transport(&e) => return Err(e),
         Err(e) => return Ok(failed(&e)),
     };
+    // Without an id or anything to match by, the box cannot say whether the object exists:
+    // the operator, which keeps the id in the resource's status, may well know it.
+    if let Some(why) = unfindable {
+        let (action, message) = if paused {
+            (Action::Paused, format!("paused; {why}"))
+        } else {
+            (Action::Undecidable, why)
+        };
+        let mut row = new_row(m, action, message);
+        row.not_compared = not_compared;
+        return Ok(Planned {
+            row,
+            resolution: Some(Resolution::Blocked),
+        });
+    }
 
     let drift = observed
         .as_ref()
@@ -801,10 +838,14 @@ async fn removed_row_for<K: External>(
         Err(e) if is_transport(&e) => return Err(e),
         Err(e) => return Ok(failed(error_row(m, &e))),
     };
-    let removal = match looked.observed {
-        None => gone::<K>(),
-        Some(_) => match removal_decision(&obj) {
-            Ok(removal) => removal,
+    // `nothing on the box` only when the box was asked; otherwise the outcome if it exists.
+    let removal = match (&looked.observed, &looked.unfindable) {
+        (None, None) => gone::<K>(),
+        (Some(_), _) | (None, Some(_)) => match removal_decision(&obj) {
+            Ok(removal) => Removal {
+                unverified: looked.unfindable.is_some(),
+                ..removal
+            },
             Err(e) => return Ok(failed(new_row(m, Action::Error, e.to_string()))),
         },
     };
@@ -832,11 +873,14 @@ struct Looked {
     not_compared: Vec<String>,
     external: Option<String>,
     observed: Option<Value>,
+    /// Why the box could not be asked: no external name and nothing to match by.
+    unfindable: Option<String>,
 }
 
 /// References resolved through `resolver`, secret references stripped (the CLI has no Secret
 /// values), then the box object: by the external-name annotation (status is not available
-/// offline) or a singleton's service name, else by the kind's `MATCH_BY` fields.
+/// offline) or a singleton's service name, else by the kind's `MATCH_BY` fields. Without
+/// either, the box is not asked and [`Looked::unfindable`] says why.
 async fn look_up<K: External>(
     obj: &K,
     resolver: &ManifestResolver,
@@ -850,12 +894,17 @@ async fn look_up<K: External>(
         .get(annotations::EXTERNAL_NAME)
         .cloned()
         .or_else(singleton_name::<K>);
+    let unfindable = match &external {
+        Some(_) => None,
+        None => unmatched::<K>(&desired),
+    };
     let mut observed = match &external {
         Some(id) => K::observe(cx, id).await?,
         None => None,
     };
     if observed.is_none()
         && external.is_none()
+        && unfindable.is_none()
         && let Some(found) = K::find(cx, &desired).await?
     {
         external = K::external_name_of(&found);
@@ -868,6 +917,26 @@ async fn look_up<K: External>(
         not_compared,
         external,
         observed,
+        unfindable,
+    })
+}
+
+/// Why `find` cannot look `desired` up, if it cannot: the kind has no match fields, or
+/// `desired` leaves one unset (`find` then answers "none" without asking the box).
+fn unmatched<K: Kind>(desired: &Value) -> Option<String> {
+    if K::MATCH_BY.is_empty() {
+        return Some("no external-name annotation in git and the kind has no match fields".into());
+    }
+    let unset: Vec<&str> = K::MATCH_BY
+        .iter()
+        .copied()
+        .filter(|f| desired.get(*f).is_none_or(Value::is_null))
+        .collect();
+    (!unset.is_empty()).then(|| {
+        format!(
+            "no external-name annotation in git and the match field {} is not set",
+            unset.join(", ")
+        )
     })
 }
 
@@ -1734,6 +1803,106 @@ mod plan_tests {
             .map(|r| (r.name.as_str(), r.action))
             .collect();
         assert_eq!(rows, [("kept", Action::Create), ("old", Action::Removed)]);
+    }
+
+    fn snapshot(name: &str, extra: &str) -> String {
+        doc(
+            "Snapshot",
+            "storage",
+            name,
+            &format!("  forProvider:\n    dataset: tank/a\n    name: {name}\n{extra}"),
+        )
+    }
+
+    fn annotated(text: &str, external: &str) -> String {
+        text.replace(
+            "metadata:\n",
+            &format!("metadata:\n  annotations:\n    truenas.vcc.sh/external-name: {external}\n"),
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kind_without_match_fields_is_undecidable_without_the_annotation() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let plan = plan_text(&m, &snapshot("s1", ""), None, Options::default()).await;
+
+        let r = row(&plan, "ns", "s1");
+        assert_eq!(r.action, Action::Undecidable, "{r:?}");
+        assert_eq!(r.symbol(), '?');
+        assert_eq!(
+            r.message,
+            "no external-name annotation in git and the kind has no match fields"
+        );
+        assert!(m.received_for("pool.snapshot.query").is_empty());
+        assert!(plan.has_work());
+        assert_eq!(plan.summary.undecidable, 1);
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["rows"][0]["action"],
+            "undecidable"
+        );
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kind_without_match_fields_is_observed_by_its_annotation() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "pool.snapshot.query",
+            json!([{"id": "tank/a@s1", "name": "tank/a@s1", "dataset": "tank/a",
+                    "snapshot_name": "s1"}]),
+        );
+        let text = annotated(&snapshot("s1", ""), "tank/a@s1");
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let r = row(&plan, "ns", "s1");
+        assert_eq!(r.action, Action::InSync, "{r:?}");
+        assert_eq!(m.received_for("pool.snapshot.query").len(), 1);
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removal_that_cannot_be_looked_up_is_unverified_not_gone() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let base = snapshot(
+            "s1",
+            "  deletionPolicy: Delete\n  deleteOptions:\n    recursive: true\n",
+        );
+        let plan = plan_text(&m, "", Some(&base), Options::default()).await;
+
+        let r = row(&plan, "ns", "s1");
+        assert_eq!(r.action, Action::Removed, "{r:?}");
+        let removal = r.removal.as_ref().unwrap();
+        assert_eq!(removal.cleanup, CleanupKind::Destroy);
+        assert!(removal.unverified);
+        assert_eq!(
+            r.message,
+            "if the object exists on the box: destroy s1 on the box, recursive, data-bearing; \
+             git lacks the external-name annotation"
+        );
+        assert_eq!(plan.summary.destroy, 1);
+        assert!(m.received_for("pool.snapshot.query").is_empty());
+        let json = serde_json::to_value(&plan).unwrap();
+        assert_eq!(json["rows"][0]["removal"]["unverified"], true);
+        no_writes(&m);
+
+        // Looked up by the annotation and absent: really gone, and `unverified` is not printed.
+        let plan = plan_text(
+            &m,
+            "",
+            Some(&annotated(&base, "tank/a@s1")),
+            Options::default(),
+        )
+        .await;
+        let r = row(&plan, "ns", "s1");
+        assert_eq!(r.message, "nothing on the box");
+        assert!(!r.removal.as_ref().unwrap().unverified);
+        let json = serde_json::to_value(&plan).unwrap();
+        assert!(json["rows"][0]["removal"].get("unverified").is_none());
+        no_writes(&m);
     }
 
     #[tokio::test(flavor = "multi_thread")]

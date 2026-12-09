@@ -370,8 +370,18 @@ async fn json_shape() {
     assert_eq!(
         keys,
         [
-            "create", "destroy", "drift", "errors", "in_sync", "missing", "paused", "refused",
-            "removed", "update", "waiting"
+            "create",
+            "destroy",
+            "drift",
+            "errors",
+            "in_sync",
+            "missing",
+            "paused",
+            "refused",
+            "removed",
+            "undecidable",
+            "update",
+            "waiting"
         ]
     );
     assert_eq!(plan["summary"]["in_sync"], 2);
@@ -634,6 +644,32 @@ async fn role_errors_exit_four() {
         assert!(text.contains("! SshSettings ssh"), "{text}");
         assert!(text.contains("! Dataset backups"), "{text}");
     }
+    no_writes(&m);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kind_without_match_fields_needs_the_annotation() {
+    let m = MockBox::start().await;
+    empty_box(&m);
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "snap.yaml",
+        &doc(
+            "Snapshot",
+            "storage",
+            "s1",
+            "  forProvider:\n    dataset: tank/a\n    name: s1\n",
+        ),
+    );
+
+    let out = run(&m, &["diff", dir.path().to_str().unwrap(), "--exit-code"]);
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert_eq!(
+        row(&stdout(&out), "? Snapshot s1"),
+        "no external-name annotation in git and the kind has no match fields"
+    );
+    assert!(m.received_for("pool.snapshot.query").is_empty());
     no_writes(&m);
 }
 

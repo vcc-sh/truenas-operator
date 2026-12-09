@@ -244,6 +244,7 @@ mod tests {
             data_bearing: kind == "Dataset",
             delete_options: None,
             no_delete_method: false,
+            unverified: false,
         });
         r
     }
@@ -312,6 +313,7 @@ mod tests {
                 drift: 1,
                 missing: 1,
                 waiting: 1,
+                undecidable: 0,
                 paused: 1,
                 removed: 4,
                 destroy: 2,
