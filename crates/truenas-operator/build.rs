@@ -70,7 +70,7 @@ fn main() {
     }
 
     out.push_str("/// A kind other kinds refer to by resource name.\n");
-    out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::strum::IntoStaticStr, ::strum::Display)]\n");
+    out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::strum::IntoStaticStr, ::strum::Display, ::strum::EnumString)]\n");
     out.push_str("pub enum RefKind {\n");
     for r in &ref_kinds {
         out.push_str(&format!("    {r},\n"));

@@ -7,7 +7,8 @@ use clap::{Args, Parser, Subcommand};
 use truenas_api::{Client, Credentials, Endpoint, secret::Secret};
 
 use crate::{
-    call::CallArgs, export::ExportArgs, import::ImportArgs, jobs::JobsArgs, output::Output,
+    call::CallArgs, diff::DiffArgs, export::ExportArgs, import::ImportArgs, jobs::JobsArgs,
+    output::Output,
 };
 
 #[derive(Parser, Debug)]
@@ -34,6 +35,8 @@ pub enum Command {
     Export(ExportArgs),
     /// Turn an export into custom resources that adopt the box's objects (offline).
     Import(ImportArgs),
+    /// Show what the operator would do for a directory of custom resources (reads the box only).
+    Diff(DiffArgs),
 }
 
 /// Where the box is and who logs in. The API key comes from `TRUENAS_API_KEY` or a file,
