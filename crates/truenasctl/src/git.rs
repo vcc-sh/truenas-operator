@@ -169,6 +169,10 @@ mod tests {
             .current_dir(repo)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Run from a git hook (or under GIT_DIR), these would point at the outer repository.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .args([
                 "-c",
                 "user.name=t",
