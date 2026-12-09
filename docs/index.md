@@ -53,6 +53,36 @@ that says whether reality matches.
   documentation in `kubectl explain` and in your editor all come from the TrueNAS middleware's
   own API document for one pinned version. A new TrueNAS release is a one-file change.
 
+## Compared with Terraform
+
+iXsystems publishes an official Terraform provider for TrueNAS, and a GitOps team can run it
+inside the cluster with a Terraform controller such as tofu-controller. That is a sound route,
+and the fair comparison is with it rather than with clicking. The two differ in shape more
+than in reach:
+
+| | Terraform provider, run by a controller | truenas-operator |
+|---|---|---|
+| **Unit of work** | One workspace: one plan, one apply, one status for everything in it | One resource per dataset, share, user or task, each with its own conditions |
+| **State** | A state file (in a Secret when run in-cluster) that can disagree with both git and the box | None. The box is read on every reconcile; `status.atProvider` is what it said last |
+| **Drift** | Found when the next plan runs | A continuous loop; `UpToDate` names the fields that differ, and the policy decides whether to report or correct |
+| **Deleting a resource** | Removing the block destroys the object by default | Orphans it by default; a data-bearing kind also needs explicit delete options |
+| **Adopting a box** | `import` per object, with the configuration written by hand | `truenasctl export` and `import` generate observe-only resources for the whole box |
+| **Reviewing a change** | `plan` shows exactly what will change or be destroyed before merge | The merge request shows the YAML; the effect on the box shows up as conditions after apply |
+| **Actions** | Scrubs, replication runs and reboots need wrappers around the graph | Stay out of the resources; `truenasctl` runs them, and any job can be followed |
+| **GitOps tooling** | Needs a Terraform controller, so Flux in practice, plus a runner image | Plain CRDs: `kubectl`, Argo CD or Flux, with status and events where every other resource has them |
+| **Secrets** | In variables and in the state file | Read from Kubernetes Secrets at reconcile time; never in a resource, a status or an export |
+| **Backing** | Maintained by iXsystems, follows each TrueNAS release | One pinned API version per operator release, re-pinned by regenerating from the new document |
+
+**Choose the operator** when the box is one more thing your cluster manages: you want each
+object's own status, drift noticed without a scheduled plan, deletion that defaults to keeping
+data, and an existing box brought under management without rewriting it by hand.
+
+**Choose Terraform** when you need a reviewed plan before every change, when the NAS sits in a
+graph with cloud and DNS resources outside any cluster, or when a vendor-maintained provider
+matters more to you than the shape of the workflow. The plan step is the one thing this
+operator does not give you yet: a resource's effect on the box is visible as conditions after
+the fact, not as a preview before it. That gap is known and on the list.
+
 ## What is in the box
 
 | Component | What it does |
@@ -60,7 +90,7 @@ that says whether reality matches.
 | **truenas-operator** | 83 CRDs (`ProviderConfig` plus 82 managed kinds across the `storage`, `sharing`, `accounts`, `system`, `network`, `virt` and `apps` groups) and their controllers, following [Crossplane](https://www.crossplane.io/) managed-resource conventions: `forProvider`, `managementPolicies`, `deletionPolicy`, `status.atProvider`, external names. Runs on any cluster; Crossplane is not required. |
 | **truenasctl** | Command-line companion: `export` a box to a directory of YAML, `import` that export as custom resources, `call` any API method with the parameters checked first, `jobs`, `info`. |
 | **truenas-api** | Rust client speaking the box's JSON-RPC 2.0 over one WebSocket, with types and one operation per method generated from the API document, jobs, reconnects and metrics. Usable on its own. |
-| **Helm chart** | CRDs, RBAC (aggregated into `view`/`edit`/`admin`), hardened Deployment, optional ServiceMonitor. Signed, on GHCR. |
+| **Helm chart** | CRDs, RBAC (aggregated into `view`/`edit`/`admin`), hardened Deployment, optional ServiceMonitor, Grafana dashboard and alert rules. Signed, on GHCR and Artifact Hub. |
 
 ## Where to go next
 
