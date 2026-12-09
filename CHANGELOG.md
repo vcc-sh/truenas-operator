@@ -7,17 +7,7 @@ one version.
 
 ## [Unreleased]
 
-### Added
-
-- `truenas_operator_resources{kind,condition,status}` and
-  `truenas_operator_resource_condition{kind,namespace,name,condition}`, read from the
-  controllers' caches on every scrape: how many resources of each kind are in each condition
-  state, and each resource's conditions as 0/1.
-- The chart's `monitoring.dashboard` (a Grafana dashboard ConfigMap for the sidecar) and
-  `monitoring.prometheusRule` (operator down, box unavailable, resources not Ready, reconcile
-  errors, role denied), both off by default, beside the existing `monitoring.serviceMonitor`.
-
-## [0.1.0] - 2026-12-08
+## [0.1.0] - 2026-12-09
 
 The first release: the `truenas-api` crate generated from the TrueNAS 25.10 API document, its
 client and the `truenasctl` CLI with export and import, and the operator with its 82 kinds, 67
@@ -80,8 +70,15 @@ of them verified against a TrueNAS 25.10 box by the live suite.
   per-resource last reconcile, provider readiness and version, stream errors) beside the
   client's; `/healthz` and `/readyz`; graceful shutdown.
 - The Helm chart (`charts/truenas-operator`): CRDs as templates, Deployment, RBAC over the eight
-  API groups with `view`/`edit` aggregation, optional ServiceMonitor; the distroless image; the
-  publish workflow (image on every push to master, signed chart and binaries on a release tag).
+  API groups with `view`/`edit` aggregation; optional `monitoring.serviceMonitor`,
+  `monitoring.dashboard` (a Grafana dashboard ConfigMap for the sidecar) and
+  `monitoring.prometheusRule` (operator down, box unavailable, resources not Ready, reconcile
+  errors, role denied), all off by default; the distroless image; the publish workflow (image on
+  every push to master, signed chart and binaries on a release tag).
+- `truenas_operator_resources{kind,condition,status}` and
+  `truenas_operator_resource_condition{kind,namespace,name,condition}`, read from the
+  controllers' caches on every scrape: how many resources of each kind are in each condition
+  state, and each resource's conditions as 0/1.
 - `docs/operator.md`, `docs/roles.md` (generated: the API key roles each kind needs) and
   `docs/metrics.md`; the live suite (`tests/live.rs`) and the cluster e2e (`tests/e2e.rs`), both
   gated on the environment. All fourteen kinds passed the live suite on a TrueNAS 25.10 VM and
