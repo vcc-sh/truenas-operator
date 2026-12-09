@@ -26,6 +26,8 @@ pub mod kind;
 #[macro_use]
 pub mod kinds;
 // After `kinds`: `export` uses the generated `for_each_kind!`, which is textually scoped.
+#[cfg(feature = "diff")]
+pub mod diff;
 pub mod export;
 #[cfg(feature = "import")]
 pub mod import;
