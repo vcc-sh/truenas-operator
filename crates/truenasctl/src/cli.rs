@@ -6,7 +6,9 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use truenas_api::{Client, Credentials, Endpoint, secret::Secret};
 
-use crate::{call::CallArgs, export::ExportArgs, jobs::JobsArgs, output::Output};
+use crate::{
+    call::CallArgs, export::ExportArgs, import::ImportArgs, jobs::JobsArgs, output::Output,
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "truenasctl", version, about, propagate_version = true)]
@@ -30,6 +32,8 @@ pub enum Command {
     Jobs(JobsArgs),
     /// Write every managed object of the box as YAML files, secrets redacted.
     Export(ExportArgs),
+    /// Turn an export into custom resources that adopt the box's objects (offline).
+    Import(ImportArgs),
 }
 
 /// Where the box is and who logs in. The API key comes from `TRUENAS_API_KEY` or a file,

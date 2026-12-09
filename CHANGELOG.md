@@ -112,6 +112,13 @@ one version.
   instants across the RFC 3339 and `{"$date": ms}` encodings (`normalized:datetime`, inferred);
   an unordered list matches its most specific desired items first; the UI restart hook uses the
   API's default delay so its reply arrives before the UI goes down.
+- `truenasctl export`: every managed object of the box as YAML, secrets redacted, one file per
+  object under `<plural>/`, with the system's own objects, democratic-csi's and snapshots left
+  out unless `--include-system`, `--include-csi` or `--include-snapshots` ask; stale files
+  pruned. `truenasctl import`: an export becomes manifests that adopt by external name with
+  `managementPolicies: [Observe]`, `…Ref`s for fields naming other exported objects,
+  `…SecretRef`s into one stub Secret, bodies checked against the API document first
+  (`MethodSpec::validate_param` in `truenas-api`; the `import` feature of `truenas-operator`).
 - A closed empty object inside a union (`EmptyDict`, the "nothing configured" member of
   `MailSettings.oauth`) no longer makes the merged schema opaque, so the OAuth secret fields
   keep their `…SecretRef` siblings.

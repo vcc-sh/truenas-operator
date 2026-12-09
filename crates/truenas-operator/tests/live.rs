@@ -1481,3 +1481,70 @@ async fn app() {
 async fn vmware_snapshot() {
     eprintln!("VmwareSnapshot needs a vCenter to validate against; not exercised live");
 }
+
+/// Export the whole box, import it, and read the manifests back: everything parses into its
+/// kind, the smoke dataset and the services are there, and no secret value reached disk.
+#[cfg(feature = "import")]
+#[tokio::test]
+async fn export_and_import_round_trip() {
+    use truenas_operator::{export, import};
+    let live = live_or_skip!();
+    let Some(pool) = live.pool("export round trip") else {
+        return;
+    };
+    let dataset = live.test_dataset(pool).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let export_dir = tmp.path().join("export");
+    let report = export::run(&live.cx, &export_dir, &export::Options::default())
+        .await
+        .expect("export");
+    assert!(report.written > 10, "{report:?}");
+    assert!(
+        report.denied.is_empty(),
+        "the smoke key reads everything: {report:?}"
+    );
+    let stem = export::slug(&dataset);
+    assert!(
+        export_dir.join(format!("datasets/{stem}.yaml")).is_file(),
+        "the test dataset is exported"
+    );
+    assert!(export_dir.join("systemservices").is_dir());
+
+    let imported = import::import(&export_dir, &import::Options::default()).expect("import");
+    let datasets = &imported.resources["datasets"];
+    let ours = datasets
+        .iter()
+        .find(|d| d["metadata"]["annotations"]["truenas.vcc.sh/external-name"] == dataset)
+        .expect("the test dataset imports");
+    assert_eq!(ours["spec"]["managementPolicies"], json!(["Observe"]));
+    assert_eq!(ours["spec"]["forProvider"]["name"], dataset);
+    assert!(
+        !imported.resources["systemservices"].is_empty(),
+        "services import"
+    );
+    for w in &imported.warnings {
+        eprintln!("import warning: {w}");
+    }
+    for entry in walk(&export_dir) {
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert!(
+            !text.contains("not-a-real"),
+            "{} holds a test secret",
+            entry.display()
+        );
+    }
+}
+
+#[cfg(feature = "import")]
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}

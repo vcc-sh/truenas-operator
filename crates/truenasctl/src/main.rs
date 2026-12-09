@@ -10,6 +10,7 @@ use tracing_subscriber::EnvFilter;
 mod call;
 mod cli;
 mod export;
+mod import;
 mod info;
 mod jobs;
 mod output;
@@ -60,10 +61,14 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    // Import reads files only; no box is contacted.
+    if let Command::Import(args) = cli.command {
+        return import::run(args);
+    }
     // Everything that can be checked offline happens before the connection is opened.
     let prepared = match &cli.command {
         Command::Call(args) => Some(call::prepare(args)?),
-        Command::Info | Command::Jobs(_) | Command::Export(_) => None,
+        Command::Info | Command::Jobs(_) | Command::Export(_) | Command::Import(_) => None,
     };
     let client = cli.connection.connect().await?;
     let result = match (&cli.command, prepared) {
@@ -76,6 +81,7 @@ async fn run(cli: Cli) -> Result<()> {
             Command::Export(args) => export::run_export(&client, args).await,
             _ => unreachable!("matched above"),
         },
+        (Command::Import(_), _) => unreachable!("import returns before connecting"),
         (Command::Call(_), None) => unreachable!("call is prepared before connecting"),
     };
     // Closing is a courtesy to the box; the command's own outcome is what matters.

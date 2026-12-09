@@ -119,6 +119,51 @@ truenasctl jobs abort 1234
 truenasctl jobs logs 1234                # the job's log excerpt
 ```
 
+## `export [--out DIR]`
+
+Writes every managed object of the box as the box reports it, secrets redacted, one YAML file
+per object: `<out>/box.yaml` (version, hostname, API version, what was included) and
+`<out>/<plural>/<name>.yaml` for each object (`datasets/tank-media.yaml`, `users/alice.yaml`;
+a settings singleton is `sshsettings/sshsettings.yaml`). The file name is the object's
+identifying field made into a DNS label; two objects that collide get a suffix. Files for
+objects that no longer exist are removed on the next run and other files are left alone, so the
+directory can live in a repository and diff cleanly.
+
+What the system owns is left out unless asked for:
+
+| Flag | Includes |
+|---|---|
+| `--include-system` | builtin users, groups, ACL templates and privileges, the default certificate, pool roots, the `.system` and `ix-apps` datasets, disks |
+| `--include-csi` | datasets carrying a `democratic-csi:` ZFS property, and the shares, extents, NVMe-oF namespaces and snapshots on them |
+| `--include-snapshots` | ZFS snapshots (data rather than configuration; often thousands) |
+
+A kind the API key's roles cannot read is reported and skipped (see [`docs/roles.md`](roles.md)).
+Nothing secret is written: entries pass through the same redaction as `status.atProvider`.
+
+## `import [EXPORT] [--out DIR]`
+
+Turns an export into manifests, offline, one `<plural>.yaml` per kind (multi-document) under
+`--out` (default `manifests`). Each resource adopts its object by the `truenas.vcc.sh/external-name`
+annotation and starts with `managementPolicies: [Observe]`: applying the manifests changes
+nothing on the box, and `UpToDate` says whether the written `forProvider` matches it. Flip a
+resource's policies to `["*"]` once it reads right.
+
+- `--namespace NS` sets `metadata.namespace`; `--provider-config NAME` sets `providerConfigRef`.
+- `--management-policies Observe|*|Create,Update,...` applies to every resource; an observe-only
+  kind (`Interface`, `StaticRoute`, `NetworkSettings`) stays `[Observe]` with a warning.
+- A field whose value names another exported object becomes its `…Ref` (`datasetRef`,
+  `groupRefs`); one that names an object the export skipped keeps the raw id and is reported.
+- Every write-only field the object has becomes a `…SecretRef` into one stub Secret written to
+  `secrets.yaml` (`--secret-name`, default `truenas-secrets`) with empty values and a header
+  saying to fill and seal it. The export never carried the values.
+- Bodies are checked against the create method's schema in the API document before anything is
+  written; a failure names the file.
+
+```sh
+truenasctl export --out box && truenasctl import box --out manifests -n truenas-system
+kubectl apply -f manifests/        # adopts everything, writes nothing
+```
+
 ## Exit codes
 
 | Code | Meaning |
