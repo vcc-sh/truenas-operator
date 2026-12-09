@@ -198,13 +198,15 @@ resource under `DIR`, read from the box without a cluster. It only reads (the ro
 - Dataset old          removed: destroy tank/old on the box, recursive, data-bearing
 - Dataset photos       removed: refused: deleteOptions required; nothing destroyed, the resource would stick
 
-Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 1 paused, 3 removed (1 destroy, 1 refused), 1 in sync
+Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 0 undecidable, 1 paused, 3 removed (1 destroy, 1 refused), 1 in sync, 0 failed
 ```
 
 Field names carry a leading slash (`update: /compression`, `drift at /compression; policy
 forbids update`): the same wording as the operator's `UpToDate` condition, so `kubectl get` and
-the plan agree. The other row marks are `!` (no matching box object, or an error) and `~ ...
-drift at ...; policy forbids update` (drift the policy will not correct).
+the plan agree. The other row marks are `!` (no matching box object, or an error), `~ ...
+drift at ...; policy forbids update` (drift the policy will not correct), and `?` for a row that
+cannot be decided yet: it waits on a resource above it, or it cannot be looked up at all
+(below). `failed` in the summary counts the `!` error rows.
 
 - Every `.yaml` and `.yml` file under `DIR` is parsed (directories starting with `.` are
   skipped). A file that is not valid YAML, such as an un-rendered Helm template, is an error,
@@ -213,26 +215,55 @@ drift at ...; policy forbids update` (drift the policy will not correct).
 - `-` reads a YAML stream from stdin; `--base` cannot be used with it.
 - `--namespace NS` fills `metadata.namespace` where a resource has none. Rows show the namespace
   only when the input spans several.
-- `--provider-config NAME` picks the `ProviderConfig` to plan; it is required when the input
-  names several.
+- `--provider-config NAMESPACE/NAME` picks the `ProviderConfig` to plan; it is required when the
+  input names several. A `ProviderConfig` is namespaced, so the same name in two namespaces is
+  two of them; a bare `NAME` works when only one namespace has it. A value that matches none of
+  the input's (a typo) or several is an error listing the ones found.
 - Secret-valued fields are never compared or printed; a resource that has any lists them as
   `not compared`. `--verbose` adds the box value and the git value of each differing field, never a
-  secret.
+  secret. It lists the fields that drifted; for the few kinds whose update takes the whole body
+  (`MailSettings`, `AlertService`, `UpsSettings`) the operator sends all of `forProvider`.
+- A resource is found on the box by its `truenas.vcc.sh/external-name` annotation (the cluster's
+  `status` is not available to the CLI), else by the fields its kind is matched by. `Snapshot`,
+  `RsyncTask`, `NvmetNamespace`, `NvmetHostSubsystem`, `NvmetPortSubsystem`, `FcPort`, `IpmiLan`
+  and `VmDevice` have no such fields, so without the annotation in git their row is `? ... no
+  external-name annotation in git and the kind has no match fields`, and a removal says what
+  cleanup would do *if the object exists*. Copy the annotation into git for these kinds, as
+  `import` writes it. The same holds for any kind whose match field is left unset.
+- Renaming the field a kind is matched by, such as a `CronTask`'s `description` or an
+  `NfsShare`'s `path`, shows as a create plus (with `--base`) a removal unless the annotation is
+  in git: the operator updates the object in place by the id it recorded.
 - A paused resource (`truenas.vcc.sh/paused`, or an empty `managementPolicies`) shows as
-  `paused`. If it is removed from git while paused, its cleanup never runs in the cluster (the
-  operator returns early and the resource sticks on its finalizer), so unpause it before
+  `paused`. Removed from git while paused, its cleanup never runs (the operator returns early
+  and the resource sticks on its finalizer): the row is `removed: paused: cleanup would not run;
+  the resource would stick, nothing destroyed`, counted with the refused ones. Unpause it before
   removing it.
+- `--concurrency N` caps the box lookups in flight at once (default 8); resources are looked up
+  after the ones they reference.
 - `--format text|json|yaml` chooses the output (default `text`). The global `--output` flag is
   not used by `diff`. Progress lines go to stderr with `RUST_LOG=info`.
 
 `--base` adds the resources that were in git at a ref and are not in `DIR` now, each with what
-removing it would do: nothing on the box (orphaned), a destroy, or a refusal because the kind
-needs `deleteOptions` and has none. The working tree is "now" and follows symlinks; the ref's
-side does not follow them. Without a value `--base` tries `origin/HEAD`, then `origin/main`,
+the operator's cleanup would do once it is removed:
+
+- `orphan, box keeps ...`: the object stays on the box (`deletionPolicy: Orphan`, an
+  observe-only policy, or a kind that cannot be deleted).
+- `destroy ... on the box`: deleted, with the `deleteOptions` in force and `data-bearing` where
+  the kind holds data.
+- `refused: deleteOptions required ...`: a data-bearing kind under `deletionPolicy: Delete`
+  without `deleteOptions`; nothing is destroyed and the resource sticks.
+- `paused: cleanup would not run ...`: stuck, as above.
+- `nothing on the box`: the object was looked up and is already gone.
+- `if the object exists on the box: ...; git lacks the external-name annotation`: unverified,
+  the object could not be looked up (above), so this is the outcome if it is there.
+- `!` `cannot be looked up: ...`: it references a resource that could not be resolved.
+
+The working tree is "now" and follows symlinks; the ref's side does not follow them. Without a value `--base` tries `origin/HEAD`, then `origin/main`,
 `origin/master`, `main` and `master`. It takes a ref name or a full commit id, not `HEAD~3`.
 
 `--exit-code` exits 6 when the operator would do anything: any row that is neither in sync nor
-paused, removals included.
+paused, removals included. Whatever the flag, the command exits 4 when every row that reached
+the box was refused by the key's roles.
 
 ```sh
 truenasctl diff truenas/nas1 --base --exit-code

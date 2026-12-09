@@ -67,7 +67,7 @@ than in reach:
 | **Drift** | Found when the next plan runs | A continuous loop; `UpToDate` names the fields that differ, and the policy decides whether to report or correct |
 | **Deleting a resource** | Removing the block destroys the object by default | Orphans it by default; a data-bearing kind also needs explicit delete options |
 | **Adopting a box** | `import` per object, with the configuration written by hand | `truenasctl export` and `import` generate observe-only resources for the whole box |
-| **Reviewing a change** | `plan` shows exactly what will change or be destroyed before merge | `truenasctl diff DIR` shows the operator's next step for every resource, and with `--base` what removals since a ref would destroy; run it before the PR |
+| **Reviewing a change** | `plan` shows exactly what will change or be destroyed before merge | `truenasctl diff DIR` shows the operator's next step for every resource when git carries the external name or the kind can be matched by its fields, and with `--base` what removals since a ref would destroy; run it before the PR |
 | **Actions** | Scrubs, replication runs and reboots need wrappers around the graph | Stay out of the resources; `truenasctl` runs them, and any job can be followed |
 | **GitOps tooling** | Needs a Terraform controller, so Flux in practice, plus a runner image | Plain CRDs: `kubectl`, Argo CD or Flux, with status and events where every other resource has them |
 | **Secrets** | In variables and in the state file | Read from Kubernetes Secrets at reconcile time; never in a resource, a status or an export |
