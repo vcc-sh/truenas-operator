@@ -9,9 +9,8 @@ use tracing_subscriber::EnvFilter;
 
 mod call;
 mod cli;
+mod diff;
 mod export;
-// Task 6 wires `diff --base` to this; remove the allow then.
-#[allow(dead_code)]
 mod git;
 mod import;
 mod info;
@@ -33,6 +32,8 @@ mod exit {
     pub const ROLE: u8 = 4;
     /// The box is unreachable, closed the connection, or lacks the pinned API version.
     pub const UNREACHABLE: u8 = 5;
+    /// `diff --exit-code`: the operator would do something.
+    pub const PLAN: u8 = 6;
 }
 
 #[tokio::main]
@@ -55,7 +56,7 @@ async fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
     match run(cli).await {
-        Ok(()) => ExitCode::from(exit::OK),
+        Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("truenasctl: {e:#}");
             ExitCode::from(exit_code(&e))
@@ -63,7 +64,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
+/// The command's exit code when it ran to the end.
+async fn run(cli: Cli) -> Result<u8> {
     let Cli {
         connection,
         output,
@@ -71,30 +73,55 @@ async fn run(cli: Cli) -> Result<()> {
     } = cli;
     // Import reads files only; no box is contacted.
     if let Command::Import(args) = command {
-        return import::run(args);
+        return import::run(args).map(|()| exit::OK);
     }
     // Everything that can be checked offline happens before the connection is opened.
     let prepared = match &command {
-        Command::Call(args) => Some(call::prepare(args)?),
-        Command::Info | Command::Jobs(_) | Command::Export(_) | Command::Import(_) => None,
+        Command::Call(args) => Prepared::Call(call::prepare(args)?),
+        Command::Diff(args) => Prepared::Diff(diff::prepare(args)?),
+        Command::Info | Command::Jobs(_) | Command::Export(_) | Command::Import(_) => {
+            Prepared::Nothing
+        }
     };
     let client = connection.connect().await?;
+    let ok = |()| exit::OK;
     let result = match (command, prepared) {
-        (Command::Info, _) => info::run(&client, output).await,
-        (Command::Call(args), Some(prepared)) => call::run(&client, &args, prepared, output).await,
-        (Command::Jobs(args), _) => jobs::run(&client, &args, output).await,
-        (Command::Export(args), _) => export::run_export(&client, args).await,
+        (Command::Info, _) => info::run(&client, output).await.map(ok),
+        (Command::Call(args), Prepared::Call(prepared)) => {
+            call::run(&client, &args, prepared, output).await.map(ok)
+        }
+        (Command::Jobs(args), _) => jobs::run(&client, &args, output).await.map(ok),
+        (Command::Export(args), _) => export::run_export(&client, args).await.map(ok),
+        (Command::Diff(args), Prepared::Diff(prepared)) => diff::run(&client, &args, prepared)
+            .await
+            .map(|outcome| outcome.exit),
         (Command::Import(_), _) => unreachable!("import returns before connecting"),
-        (Command::Call(_), None) => unreachable!("call is prepared before connecting"),
+        (Command::Call(_) | Command::Diff(_), _) => {
+            unreachable!("call and diff are prepared before connecting")
+        }
     };
     // Closing is a courtesy to the box; the command's own outcome is what matters.
     let _ = client.close().await;
     result
 }
 
+/// What a command read before connecting.
+enum Prepared {
+    Call(call::Prepared),
+    Diff(diff::Prepared),
+    Nothing,
+}
+
 fn exit_code(err: &anyhow::Error) -> u8 {
     use truenas_api::Error as E;
-    match err.downcast_ref::<E>() {
+    use truenas_operator::Error as Operator;
+    let api = match err.downcast_ref::<Operator>() {
+        Some(Operator::Role { .. }) => return exit::ROLE,
+        Some(Operator::Api(e)) => Some(e),
+        Some(_) => return exit::USAGE,
+        None => err.downcast_ref::<E>(),
+    };
+    match api {
         Some(
             E::Api(_)
             | E::TooManyCalls { .. }

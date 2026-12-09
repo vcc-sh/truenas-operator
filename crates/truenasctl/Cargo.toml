@@ -27,7 +27,7 @@ tokio                = { workspace = true, features = ["rt-multi-thread", "macro
 tracing.workspace    = true
 tracing-subscriber   = { version = "0.3", features = ["env-filter"] }
 truenas-api          = { path = "../truenas-api", features = ["spec"] }
-truenas-operator     = { path = "../truenas-operator", features = ["import"] }
+truenas-operator     = { path = "../truenas-operator", features = ["import", "diff"] }
 
 [dev-dependencies]
 assert_cmd   = "2.2"
