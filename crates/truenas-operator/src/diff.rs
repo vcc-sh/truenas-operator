@@ -92,6 +92,9 @@ pub struct Row {
     pub removal: Option<Removal>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<FieldValue>,
+    /// The error was the API key's roles forbidding the call; not part of the output.
+    #[serde(skip)]
+    pub role_denied: bool,
 }
 
 impl Row {
@@ -128,9 +131,6 @@ pub struct Plan {
     pub rows: Vec<Row>,
     pub summary: Summary,
 }
-
-/// The message of an error row whose call the API key's roles forbid (see `Error::Role`).
-const ROLE_DENIED: &str = "the API key's roles do not allow this call";
 
 impl Plan {
     /// A plan over `rows`, with its summary counted.
@@ -172,7 +172,7 @@ impl Plan {
             && self
                 .rows
                 .iter()
-                .all(|r| r.action == Action::Error && r.message.contains(ROLE_DENIED))
+                .all(|r| r.action == Action::Error && r.role_denied)
     }
 }
 
@@ -335,7 +335,7 @@ fn removal_of<K: Managed + Kind>(m: &Manifest, observed: Option<&Value>) -> Resu
 }
 
 /// The row message for a removal (the CLI prefixes `removed: `).
-pub fn removal_message(_kind: &str, external: &str, r: &Removal, no_delete_method: bool) -> String {
+pub fn removal_message(external: &str, r: &Removal, no_delete_method: bool) -> String {
     match r.cleanup {
         CleanupKind::Gone => "nothing on the box".to_owned(),
         CleanupKind::Orphan if no_delete_method => {
@@ -531,7 +531,7 @@ mod tests {
         assert!(r.data_bearing);
         assert_eq!(r.delete_options.as_ref().unwrap()["recursive"], json!(true));
         assert_eq!(
-            removal_message("Dataset", "tank/a", &r, false),
+            removal_message("tank/a", &r, false),
             "destroy tank/a on the box, recursive, data-bearing"
         );
 
@@ -539,7 +539,7 @@ mod tests {
         let r = removal_for(&refused, Some(&on_box)).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Refused);
         assert_eq!(
-            removal_message("Dataset", "tank/a", &r, false),
+            removal_message("tank/a", &r, false),
             "refused: deleteOptions required; nothing destroyed, the resource would stick"
         );
 
@@ -547,7 +547,7 @@ mod tests {
         let r = removal_for(&orphan, Some(&on_box)).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Orphan);
         assert_eq!(
-            removal_message("Dataset", "tank/a", &r, false),
+            removal_message("tank/a", &r, false),
             "orphan, box keeps tank/a"
         );
 
@@ -566,17 +566,14 @@ mod tests {
         let r = removal_for(&service, Some(&json!({"service": "ssh"}))).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Orphan);
         assert_eq!(
-            removal_message("SystemService", "ssh", &r, true),
+            removal_message("ssh", &r, true),
             "box keeps ssh: the kind cannot be deleted"
         );
 
         for m in [&destroy, &service] {
             let r = removal_for(m, None).unwrap();
             assert_eq!(r.cleanup, CleanupKind::Gone);
-            assert_eq!(
-                removal_message(m.kind, "x", &r, false),
-                "nothing on the box"
-            );
+            assert_eq!(removal_message("x", &r, false), "nothing on the box");
         }
     }
 
@@ -618,6 +615,7 @@ mod tests {
             not_compared: vec![],
             removal: None,
             values: vec![],
+            role_denied: false,
         }
     }
 
@@ -631,11 +629,12 @@ mod tests {
         assert_eq!(busy.summary.in_sync, 1);
         assert_eq!(row(Action::Drift, "").symbol(), '~');
         assert_eq!(row(Action::Removed, "").symbol(), '-');
-        let denied = Plan::new(vec![row(
-            Action::Error,
-            "x: the API key's roles do not allow this call",
-        )]);
+        let mut denied_row = row(Action::Error, "x");
+        denied_row.role_denied = true;
+        let denied = Plan::new(vec![denied_row]);
         assert!(denied.all_role_denied());
+        assert!(!Plan::new(vec![row(Action::Error, "x")]).all_role_denied());
+        assert!(!Plan::new(vec![]).all_role_denied());
         assert!(!busy.all_role_denied());
     }
 }
