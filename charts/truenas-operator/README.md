@@ -22,7 +22,7 @@ Requires TrueNAS 25.10 (the operator pins API version v25.10.5) and an API key.
 
 ```sh
 helm install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
-  --namespace truenas-system --create-namespace
+  --namespace truenas-system --create-namespace --version 0.1.0
 ```
 
 Then connect a box with a Secret and a `ProviderConfig`:

@@ -21,7 +21,7 @@ examples, secrets, operating, the CRD reference and JSON schemas for editors.
 
 ```sh
 helm install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
-  --namespace truenas-system --create-namespace
+  --namespace truenas-system --create-namespace --version 0.1.0
 ```
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API

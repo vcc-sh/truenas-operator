@@ -11,11 +11,11 @@ the box with `truenasctl`. Nothing on the box changes until step 3 says so.
 
     ```sh
     helm install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
-      --namespace truenas-system --create-namespace
+      --namespace truenas-system --create-namespace --version 0.1.0
     ```
 
-    The chart's `appVersion` is the image tag, so no tag override is needed. Add
-    `--version X.Y.Z` to pin a release.
+    The chart's `appVersion` is the image tag, so no tag override is needed; `--version`
+    pins the release (leave it off for the latest).
 
 === "From the repository"
 

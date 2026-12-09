@@ -7,6 +7,12 @@ one version.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
+The first release: the `truenas-api` crate generated from the TrueNAS 25.10 API document, its
+client and the `truenasctl` CLI with export and import, and the operator with its 82 kinds, 67
+of them verified against a TrueNAS 25.10 box by the live suite.
+
 ### Added
 
 - Workspace, CI and the `truenas-api` crate skeleton.
@@ -140,3 +146,6 @@ one version.
 - A delete that takes one boolean (`iscsi.extent.delete`'s `remove`) is a boolean
   `spec.deleteOptions`; `External::at_provider` lets a kind keep less than the whole entry in
   status; the reference-kind watches are generated with `RefKind`.
+
+[Unreleased]: https://github.com/vcc-sh/truenas-operator/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/vcc-sh/truenas-operator/releases/tag/v0.1.0

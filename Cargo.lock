@@ -3182,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "truenas-api"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "expunge",
@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "truenas-mock"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "parking_lot 0.12.5",
@@ -3228,7 +3228,7 @@ dependencies = [
 
 [[package]]
 name = "truenas-operator"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "truenasctl"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "assert_cmd",

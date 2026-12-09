@@ -2,8 +2,8 @@ apiVersion: v2
 name: truenas-operator
 description: Manage TrueNAS configuration as Kubernetes custom resources
 type: application
-version: 0.0.0
-appVersion: "0.0.0"
+version: 0.1.0
+appVersion: "0.1.0"
 home: https://github.com/vcc-sh/truenas-operator
 sources:
   - https://github.com/vcc-sh/truenas-operator
