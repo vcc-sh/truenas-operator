@@ -7,6 +7,16 @@ one version.
 
 ## [Unreleased]
 
+### Added
+
+- `truenas_operator_resources{kind,condition,status}` and
+  `truenas_operator_resource_condition{kind,namespace,name,condition}`, read from the
+  controllers' caches on every scrape: how many resources of each kind are in each condition
+  state, and each resource's conditions as 0/1.
+- The chart's `monitoring.dashboard` (a Grafana dashboard ConfigMap for the sidecar) and
+  `monitoring.prometheusRule` (operator down, box unavailable, resources not Ready, reconcile
+  errors, role denied), both off by default, beside the existing `monitoring.serviceMonitor`.
+
 ## [0.1.0] - 2026-12-08
 
 The first release: the `truenas-api` crate generated from the TrueNAS 25.10 API document, its

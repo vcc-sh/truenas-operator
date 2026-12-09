@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 The operator also serves `/metrics`, `/healthz` and `/readyz` on one HTTP port; the chart can
-install a ServiceMonitor for it ([metrics](metrics.md)).
+install a ServiceMonitor, a Grafana dashboard and alert rules for it ([metrics](metrics.md)).
 
 **Custom resources** are the desired state. Each managed kind has the same shape, borrowed from
 Crossplane so that habits and tooling carry over:

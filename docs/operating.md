@@ -90,6 +90,10 @@ marker if your collector uses one.
 
 ## Troubleshooting
 
+The [dashboard](metrics.md#dashboard) shows the shape of a problem before the status does:
+which kinds are failing, whether the box is slow or refusing a role, how many resources are not
+Ready and since when. The [alerts](metrics.md#alerts) cover the cases below that last.
+
 **`Synced=False` with `ProviderConfig … not found` or `Secret … not found`.** The resource's
 `providerConfigRef` (default `default`) must exist in the resource's namespace, and the Secret
 the ProviderConfig names must hold the key. `kubectl get providerconfig -n <ns>` shows whether

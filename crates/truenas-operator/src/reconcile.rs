@@ -1037,9 +1037,11 @@ pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: Cancellati
     let referenced = referenced_kinds::<K>();
     info!(kind = K::kind(&()).as_ref(), ?referenced, "watching");
     let mut controller = Controller::new(api, watcher::Config::default());
+    let store = controller.store();
+    ctx.metrics.register_store(store.clone());
     let cc = Arc::new(Controlled {
         ctx: ctx.clone(),
-        store: controller.store(),
+        store,
     });
     for kind in referenced {
         controller = kind.watch(controller, &ctx.kube);

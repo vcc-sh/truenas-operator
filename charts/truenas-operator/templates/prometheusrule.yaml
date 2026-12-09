@@ -1,0 +1,58 @@
+{{- if .Values.monitoring.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "truenas-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "truenas-operator.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: truenas-operator
+      rules:
+        - alert: TruenasOperatorDown
+          # `absent` covers a ServiceMonitor this Prometheus does not select, which produces no
+          # `up` series at all rather than a 0.
+          expr: up{job={{ include "truenas-operator.fullname" . | quote }}} == 0 or absent(up{job={{ include "truenas-operator.fullname" . | quote }}})
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ printf "%s is not being scraped" (include "truenas-operator.fullname" .) | quote }}
+            description: {{ `Prometheus has had no successful scrape of the operator for 5 minutes: the pod is down or not Ready, or no target is selected.` | quote }}
+        - alert: TruenasOperatorProviderUnavailable
+          expr: truenas_operator_provider_ready == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `ProviderConfig {{ $labels.namespace }}/{{ $labels.name }} cannot reach its box` | quote }}
+            description: {{ `The box behind ProviderConfig {{ $labels.namespace }}/{{ $labels.name }} has not answered for 10 minutes; its resources are not being reconciled.` | quote }}
+        - alert: TruenasOperatorResourcesNotReady
+          expr: truenas_operator_resources{condition="Ready",status="false"} > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `{{ $value }} {{ $labels.kind }} resource(s) not Ready` | quote }}
+            description: {{ `{{ $value }} {{ $labels.kind }} resource(s) have had Ready=False for 30 minutes.` | quote }}
+        - alert: TruenasOperatorReconcileErrors
+          expr: sum by (kind, reason) (rate(truenas_operator_reconcile_errors_total[5m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `{{ $labels.kind }} reconciles failing ({{ $labels.reason }})` | quote }}
+            description: {{ `{{ $labels.kind }} reconciles have been failing with reason {{ $labels.reason }} for 15 minutes.` | quote }}
+        - alert: TruenasOperatorRoleDenied
+          expr: sum by (method) (rate(truenas_client_role_rejections_total[5m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The box refuses {{ $labels.method }}: the API key lacks a role` | quote }}
+            description: {{ `Calls to {{ $labels.method }} have been refused for a missing role for 15 minutes. The roles reference names the role the key's user needs.` | quote }}
+{{- end }}

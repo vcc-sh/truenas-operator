@@ -55,16 +55,21 @@ version once the operator reaches the box.
 
 The CustomResourceDefinitions (as templates, so upgrades update them), a ServiceAccount,
 ClusterRoles and binding, the operator Deployment, and a ClusterIP Service for `/metrics`,
-`/healthz` and `/readyz`. Behind a flag: a `ServiceMonitor`.
+`/healthz` and `/readyz`. Behind flags: a `ServiceMonitor`, a Grafana dashboard ConfigMap and
+a `PrometheusRule`.
 
 ```sh
 helm install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
   --namespace truenas-system --create-namespace \
-  --set monitoring.serviceMonitor.enabled=true
+  --set monitoring.serviceMonitor.enabled=true \
+  --set monitoring.dashboard.enabled=true \
+  --set monitoring.prometheusRule.enabled=true
 ```
 
-The `ServiceMonitor` needs the Prometheus Operator CRDs (kube-prometheus-stack); without them
-the install fails on an unknown kind.
+The `ServiceMonitor` and `PrometheusRule` need the Prometheus Operator CRDs
+(kube-prometheus-stack); the dashboard needs a Grafana dashboards sidecar watching for the
+`grafana_dashboard` label. Without them the install fails on an unknown kind, or the
+ConfigMap sits unused.
 
 ## Values
 
@@ -81,6 +86,12 @@ the install fails on an unknown kind.
 | `monitoring.serviceMonitor.enabled` | `false` | Create a `ServiceMonitor` (Prometheus Operator). |
 | `monitoring.serviceMonitor.interval` | `30s` | Scrape interval. |
 | `monitoring.serviceMonitor.labels` | `{}` | Extra labels, for example a Prometheus instance's release selector. |
+| `monitoring.dashboard.enabled` | `false` | Create the Grafana dashboard ConfigMap. |
+| `monitoring.dashboard.label` | `grafana_dashboard` | Label the Grafana sidecar selects dashboards by. |
+| `monitoring.dashboard.labelValue` | `"1"` | A string or a number; rendered as a string. |
+| `monitoring.dashboard.annotations` | `{}` | For example the sidecar's folder annotation. |
+| `monitoring.prometheusRule.enabled` | `false` | Create the alert rules (operator down, box unavailable, resources not Ready, reconcile errors, role denied). |
+| `monitoring.prometheusRule.labels` | `{}` | |
 | `replicaCount` | `1` | |
 | `podAnnotations` | `{}` | |
 | `resources` | 20m CPU, 64Mi memory requested; 256Mi limit | |

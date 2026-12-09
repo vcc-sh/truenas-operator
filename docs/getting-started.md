@@ -50,8 +50,25 @@ kubectl api-resources --categories=truenas
 
 The pod is Ready once every controller is running. Its metrics are a port-forward away
 (`kubectl -n truenas-system port-forward svc/truenas-operator 8080`, then
-`curl localhost:8080/metrics`); `--set monitoring.serviceMonitor.enabled=true` installs a
-ServiceMonitor on a cluster with the Prometheus Operator ([metrics](metrics.md)).
+`curl localhost:8080/metrics`).
+
+On a cluster with the Prometheus Operator and a Grafana dashboards sidecar (kube-prometheus-stack
+gives you both), the chart can also install a ServiceMonitor, the Grafana dashboard and the
+alert rules. All three are off by default; turn them on at install time:
+
+```sh
+helm upgrade --install truenas-operator oci://ghcr.io/vcc-sh/charts/truenas-operator \
+  --namespace truenas-system \
+  --set monitoring.serviceMonitor.enabled=true \
+  --set monitoring.dashboard.enabled=true \
+  --set monitoring.dashboard.annotations.grafana_folder=TrueNAS \
+  --set monitoring.prometheusRule.enabled=true
+```
+
+The ServiceMonitor and PrometheusRule need the `monitoring.coreos.com` CRDs; the dashboard
+needs a sidecar watching for the `grafana_dashboard` label (the folder annotation is optional,
+without it the dashboard lands at Grafana's top level). [Metrics](metrics.md) lists every
+series, what the dashboard shows and what each alert means.
 
 ## 2. Connect a box
 
