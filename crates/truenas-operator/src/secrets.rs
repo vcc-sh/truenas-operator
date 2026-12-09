@@ -73,12 +73,11 @@ pub async fn resolve_secret_refs(
 /// Remove every non-null `…SecretRef` under `value`, as [`resolve_secret_refs`] would replace
 /// them, without reading any Secret. Returns, sorted, the pointers of the fields they would have
 /// filled (`passwordSecretRef` at the root names `/password`). A malformed reference (not
-/// `{name, key}`) is left in place and nothing is reported.
-pub fn strip_secret_refs(value: &mut Value) -> Vec<String> {
+/// `{name, key}`) is an [`Error::Invalid`], as in [`resolve_secret_refs`]; `value` is left
+/// untouched in that case.
+pub fn strip_secret_refs(value: &mut Value) -> Result<Vec<String>, Error> {
     let mut pending = Vec::new();
-    if collect(value, String::new(), &mut pending).is_err() {
-        return Vec::new();
-    }
+    collect(value, String::new(), &mut pending)?;
     let mut filled = Vec::with_capacity(pending.len());
     for p in pending {
         if let Some(object) = value.pointer_mut(&p.pointer).and_then(Value::as_object_mut) {
@@ -87,7 +86,7 @@ pub fn strip_secret_refs(value: &mut Value) -> Vec<String> {
         }
     }
     filled.sort();
-    filled
+    Ok(filled)
 }
 
 fn collect(value: &Value, pointer: String, out: &mut Vec<Pending>) -> Result<(), Error> {
@@ -392,7 +391,7 @@ mod tests {
     fn strip_removes_secret_refs_and_names_their_fields() {
         let mut v = json!({"username": "a", "passwordSecretRef": {"name": "s", "key": "p"},
             "encryption_options": {"passphraseSecretRef": {"name": "s", "key": "e"}}, "nullSecretRef": null});
-        let stripped = strip_secret_refs(&mut v);
+        let stripped = strip_secret_refs(&mut v).unwrap();
         assert_eq!(
             stripped,
             vec!["/encryption_options/passphrase", "/password"]
@@ -406,7 +405,13 @@ mod tests {
     #[test]
     fn strip_leaves_a_value_without_refs_alone() {
         let mut v = json!({"a": 1});
-        assert!(strip_secret_refs(&mut v).is_empty());
+        assert!(strip_secret_refs(&mut v).unwrap().is_empty());
         assert_eq!(v, json!({"a": 1}));
+    }
+
+    #[test]
+    fn strip_rejects_a_malformed_ref() {
+        let mut v = json!({"passwordSecretRef": {"name": 1}});
+        assert!(matches!(strip_secret_refs(&mut v), Err(Error::Invalid(_))));
     }
 }
