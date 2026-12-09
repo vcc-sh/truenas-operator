@@ -158,85 +158,11 @@ fn wanted_state(body: &Value) -> Result<Option<AppState>, Error> {
 
 /// The compose parsed the way the box parses it. serde reads YAML 1.2, where `yes`, `on`,
 /// `53:53` and `0755` are strings; the middleware stores PyYAML's YAML 1.1 reading of the same
-/// text, where they are a boolean, a boolean, the sexagesimal 3233 and the octal 493. Comparing
-/// the 1.2 reading against the stored config would report `/compose` drift on every poll and
-/// redeploy the app each time, so the plain scalars are resolved as YAML 1.1 does first.
+/// text, where they are a boolean, a boolean, the sexagesimal 3233 and the octal 493, while a
+/// quoted `"53:53"` is text on both sides. Comparing the 1.2 reading against the stored config
+/// would report `/compose` drift on every poll and redeploy the app each time.
 fn parsed_compose(compose: &str) -> Option<Value> {
-    serde_yaml_ng::from_str::<Value>(compose)
-        .ok()
-        .map(|v| resolve_yaml11(&v))
-}
-
-fn resolve_yaml11(value: &Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.iter().map(resolve_yaml11).collect()),
-        Value::Object(o) => Value::Object(
-            o.iter()
-                .map(|(k, v)| (k.clone(), resolve_yaml11(v)))
-                .collect(),
-        ),
-        Value::String(s) => yaml11_scalar(s).unwrap_or_else(|| value.clone()),
-        other => other.clone(),
-    }
-}
-
-/// What a YAML 1.1 reader makes of a plain scalar serde kept as a string, or `None` when it is
-/// a string there too. Quoted scalars never reach here: serde already resolved them as strings
-/// and the box's reader does the same, so `"53:53"` stays text on both sides.
-fn yaml11_scalar(s: &str) -> Option<Value> {
-    match s {
-        "y" | "Y" | "yes" | "Yes" | "YES" | "on" | "On" | "ON" => return Some(Value::Bool(true)),
-        "n" | "N" | "no" | "No" | "NO" | "off" | "Off" | "OFF" => return Some(Value::Bool(false)),
-        "~" | "null" | "Null" | "NULL" | "" => return Some(Value::Null),
-        _ => {}
-    }
-    let (negative, digits) = match s.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let magnitude: i64 = if let Some(hex) = digits.strip_prefix("0x") {
-        i64::from_str_radix(&hex.replace('_', ""), 16).ok()?
-    } else if let Some(bin) = digits.strip_prefix("0b") {
-        i64::from_str_radix(&bin.replace('_', ""), 2).ok()?
-    } else if digits.contains(':') {
-        // Sexagesimal: `53:53` is 53 * 60 + 53; each later part is 0..59.
-        let mut parts = digits.split(':');
-        let first = parts.next()?;
-        if first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
-            return None;
-        }
-        let mut n: i64 = first.replace('_', "").parse().ok()?;
-        for part in parts {
-            let v: i64 = match part {
-                "" => return None,
-                _ if part.len() > 2 || !part.bytes().all(|b| b.is_ascii_digit()) => return None,
-                _ => part.parse().ok()?,
-            };
-            if v > 59 {
-                return None;
-            }
-            n = n.checked_mul(60)?.checked_add(v)?;
-        }
-        n
-    } else if digits.len() > 1
-        && digits.starts_with('0')
-        && digits
-            .bytes()
-            .all(|b| (b'0'..=b'7').contains(&b) || b == b'_')
-    {
-        i64::from_str_radix(&digits.replace('_', ""), 8).ok()?
-    } else if digits == "0"
-        || (digits.as_bytes().first().is_some_and(u8::is_ascii_digit)
-            && !digits.starts_with('0')
-            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
-    {
-        // serde already turned a plain decimal into a number; this is one with `_` separators.
-        // `08` is neither octal nor decimal to YAML 1.1: text.
-        digits.replace('_', "").parse().ok()?
-    } else {
-        return None;
-    };
-    Some(Value::from(if negative { -magnitude } else { magnitude }))
+    crate::yaml::read_yaml11(compose)
 }
 
 fn vanished(name: &str) -> Error {
@@ -377,20 +303,21 @@ mod tests {
     #[test]
     fn compose_is_compared_as_the_box_reads_it() {
         // Plain scalars PyYAML (YAML 1.1) resolves differently from serde (YAML 1.2).
-        let compose = "services:\n  dns:\n    image: x\n    privileged: yes\n    ports:\n      - 53:53\n      - \"8080:80\"\n    mode: 0755\n    count: 1_000\n    name: on-call\n";
+        let compose = "services:\n  dns:\n    image: x\n    privileged: yes\n    ports:\n      - 53:53\n      - \"53:53/udp\"\n      - \"8080:80\"\n      - '5353:53'\n    mode: 0755\n    count: 1_000\n    name: on-call\n";
         let parsed = parsed_compose(compose).unwrap();
         let dns = &parsed["services"]["dns"];
         assert_eq!(dns["privileged"], true);
-        assert_eq!(dns["ports"], json!([3233, "8080:80"]));
+        assert_eq!(
+            dns["ports"],
+            json!([3233, "53:53/udp", "8080:80", "5353:53"]),
+            "only the plain one is a number; quoted ports are text on the box too"
+        );
         assert_eq!(dns["mode"], 493);
         assert_eq!(dns["count"], 1000);
         assert_eq!(
             dns["name"], "on-call",
             "a word with a colon-free hyphen stays text"
         );
-        assert_eq!(yaml11_scalar("1:60"), None, "a sexagesimal part is 0..59");
-        assert_eq!(yaml11_scalar("08"), None, "not octal, not decimal: text");
-        assert_eq!(yaml11_scalar("-0x1f"), Some(json!(-31)));
     }
 
     #[test]

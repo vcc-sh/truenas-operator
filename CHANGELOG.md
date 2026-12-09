@@ -106,8 +106,9 @@ one version.
 - From the whole-branch review: an observe-only kind's CRD defaults `managementPolicies` to
   `["Observe"]` (a default outside the enum makes the CRD itself invalid) and its resources are
   orphaned on deletion whatever the policies say; an `App`'s compose is compared as the box's
-  YAML 1.1 reader parses it (`yes`, `53:53`, `0755`), so a plain scalar is not drift and the app
-  is not redeployed every poll; `format: date-time` body fields (`ApiKey.expires_at`) compare as
+  YAML 1.1 reader parses it (a plain `yes`, `53:53` or `0755` is a boolean or a number, a quoted
+  `"53:53"` is text, anchors and `<<` merge), so neither is drift and the app is not redeployed
+  every poll; `format: date-time` body fields (`ApiKey.expires_at`) compare as
   instants across the RFC 3339 and `{"$date": ms}` encodings (`normalized:datetime`, inferred);
   an unordered list matches its most specific desired items first; the UI restart hook uses the
   API's default delay so its reply arrives before the UI goes down.
