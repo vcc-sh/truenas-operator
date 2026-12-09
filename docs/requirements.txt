@@ -1,0 +1,3 @@
+# Documentation site build. Pinned so a plugin release cannot change what strict mode accepts.
+mkdocs-material==9.6.15
+pyyaml==6.0.2

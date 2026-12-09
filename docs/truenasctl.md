@@ -2,7 +2,10 @@
 
 A command-line companion to `truenas-api`: call any method of a TrueNAS box, with the parameters
 checked against the API document before anything is sent, and jobs waited on. It is the
-operator's transport in a shell: the same client, the same pinned API version (v25.10.5).
+operator's transport in a shell: the same client, the same pinned API version (v25.10.5). The
+`export` and `import` commands at the end are how an existing box is
+[adopted](getting-started.md#4-adopt-the-whole-box); [Secrets](secrets.md) says what happens to
+the secret-valued fields on the way.
 
 ```sh
 cargo install --path crates/truenasctl        # pre-alpha: no published binary yet

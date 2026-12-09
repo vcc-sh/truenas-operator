@@ -3,7 +3,9 @@
 How `truenas-operator` turns custom resources into TrueNAS configuration: the shape every
 resource has, what the operator may do to the box, how it treats secrets, and what it never
 does. The kinds themselves and their status are in [`coverage.md`](coverage.md); the roles an
-API key needs are in [`roles.md`](roles.md); the metrics in [`metrics.md`](metrics.md).
+API key needs are in [`roles.md`](roles.md); the metrics in [`metrics.md`](metrics.md). New
+here? [Getting started](getting-started.md) walks through an install; [Architecture](architecture.md)
+has the diagrams; [Operating](operating.md) the troubleshooting.
 
 ## Install and connect
 

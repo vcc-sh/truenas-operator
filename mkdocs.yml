@@ -1,0 +1,75 @@
+site_name: truenas-operator
+site_description: TrueNAS configuration as Kubernetes custom resources.
+site_url: https://vcc-sh.github.io/truenas-operator/
+repo_url: https://github.com/vcc-sh/truenas-operator
+edit_uri: ""
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.snippets:
+      base_path: [.]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - truenasctl: truenasctl.md
+  - Secrets: secrets.md
+  - Examples: examples.md
+  - Operating: operating.md
+  - Metrics: metrics.md
+  - Reference:
+      - Coverage: coverage.md
+      - API key roles: roles.md
+      - Schemas and editor support: schemas.md
+      - CRD reference: reference.md
+      - The operator in depth: operator.md
+  - Project:
+      - The client crate: client.md
+      - Working in the repository: contributing.md
+      - Changelog: changelog.md

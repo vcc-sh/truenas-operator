@@ -4,7 +4,7 @@ members  = ["crates/truenas-api", "crates/truenas-mock", "crates/truenas-operato
 
 [workspace.package]
 # The operator, the CLI and the chart release together: bump this and Chart.yaml, then tag vX.Y.Z.
-version      = "0.0.0"
+version      = "0.1.0"
 edition      = "2024"
 license      = "Apache-2.0"
 repository   = "https://github.com/vcc-sh/truenas-operator"

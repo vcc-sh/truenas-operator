@@ -5,3 +5,8 @@
 .idea/
 /dist/
 __pycache__/
+# Generated for the docs site (CI and scripts/docs-generated.sh); docs/reference.md is a committed
+# stub that crdoc overwrites at build time.
+/docs/schemas/
+/docs/crds.yaml
+/site/
