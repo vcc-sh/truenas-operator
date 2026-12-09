@@ -1,23 +1,32 @@
 //! What the operator would do on its next reconcile, for `truenasctl diff`.
 //!
-//! This file holds the pure pieces: the plan types, the reference ordering of a set of
-//! manifests, the stand-in reference resolver and the removal decision. None of it touches the
-//! network.
+//! The plan types, the reference ordering of a set of manifests, the stand-in reference
+//! resolver and the removal decision are pure; [`plan`] runs them against the box, reading
+//! only.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
-use kube::Resource;
+use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
+use kube::{Resource, ResourceExt};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
     annotations,
     crd::Managed,
-    kind::Kind,
+    external::{External, ExternalContext},
+    kind::{Identity, Kind},
     kinds::RefKind,
     manifests::{self, Manifest, Set},
-    reconcile::{Cleanup, cleanup_decision},
-    refs::{self, references},
+    reconcile::{
+        self, Cleanup, Step, cleanup_decision, conflict, observe_only_check, singleton_name,
+        summarize,
+    },
+    refs::{self, references, resolve_refs},
+    secrets::{redact, strip_secret_refs},
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -441,6 +450,489 @@ impl refs::Resolver for ManifestResolver {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Planning against the box
+// ---------------------------------------------------------------------------------------------
+
+/// How [`plan`] runs.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The ProviderConfig whose resources are planned; required when the input names several.
+    pub provider_config: Option<String>,
+    /// Box lookups in flight at once within one dependency level.
+    pub concurrency: usize,
+    /// Add the box value and the desired value of every differing field to the row.
+    pub verbose: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            provider_config: None,
+            concurrency: 8,
+            verbose: false,
+        }
+    }
+}
+
+/// What the operator would do on its next reconcile of every resource in `current`, and, with
+/// `base`, what its cleanup would do for every resource of `base` that `current` no longer has.
+///
+/// Reads the box only. A per-resource failure is an [`Action::Error`] row; only a transport
+/// failure (the connection, TLS, the key, the API version) ends the run, as
+/// [`Error::Operator`].
+pub async fn plan(
+    current: &Set,
+    base: Option<&Set>,
+    cx: &ExternalContext,
+    options: &Options,
+) -> Result<Plan, Error> {
+    let (current, base) = select_provider(current, base, options)?;
+    let mut resolvers = HashMap::new();
+    let mut rows = plan_set(&current, Pass::Current, &mut resolvers, cx, options).await?;
+    if let Some(base) = base {
+        let removed = Set {
+            items: base
+                .items
+                .into_iter()
+                .filter(|m| current.get(m.kind, &m.namespace, &m.name).is_none())
+                .collect(),
+        };
+        rows.extend(plan_set(&removed, Pass::Removed, &mut resolvers, cx, options).await?);
+    }
+    Ok(Plan::new(rows))
+}
+
+/// The resources of the chosen ProviderConfig. Without a choice the input (base included: its
+/// removals are planned against the same box) must name one ProviderConfig at most.
+fn select_provider(
+    current: &Set,
+    base: Option<&Set>,
+    options: &Options,
+) -> Result<(Set, Option<Set>), Error> {
+    let mut current = Set {
+        items: current.items.clone(),
+    };
+    let mut base = base.map(|b| Set {
+        items: b.items.clone(),
+    });
+    match &options.provider_config {
+        Some(name) => {
+            current.retain_provider(name);
+            if let Some(base) = &mut base {
+                base.retain_provider(name);
+            }
+        }
+        None => {
+            let mut names = current.provider_configs();
+            if let Some(base) = &base {
+                names.extend(base.provider_configs());
+            }
+            if names.len() > 1 {
+                return Err(Error::Providers(names));
+            }
+        }
+    }
+    Ok((current, base))
+}
+
+/// Which question a row answers: the next reconcile, or the cleanup after a removal.
+#[derive(Clone, Copy)]
+enum Pass {
+    Current,
+    Removed,
+}
+
+/// A row, and what references to its resource resolve to from now on (`None`: unknown).
+struct Planned {
+    row: Row,
+    resolution: Option<Resolution>,
+}
+
+/// Every resource of `set` in dependency order: a level at a time, up to
+/// `options.concurrency` resources of a level at once, each level's resolutions recorded
+/// before the next level starts. Rows come out level by level, within a level in kind order,
+/// then namespace, then name.
+async fn plan_set(
+    set: &Set,
+    pass: Pass,
+    resolvers: &mut HashMap<String, ManifestResolver>,
+    cx: &ExternalContext,
+    options: &Options,
+) -> Result<Vec<Row>, Error> {
+    let none = ManifestResolver::new();
+    let mut rows = Vec::with_capacity(set.items.len());
+    for mut level in order(set)? {
+        level.sort_by(|&a, &b| {
+            let (a, b) = (&set.items[a], &set.items[b]);
+            (kind_rank(a.kind), &a.namespace, &a.name).cmp(&(
+                kind_rank(b.kind),
+                &b.namespace,
+                &b.name,
+            ))
+        });
+        let shared = &*resolvers;
+        let mut planned: Vec<(usize, Result<Planned, crate::Error>)> =
+            stream::iter(level.iter().copied().enumerate())
+                .map(|(position, i)| {
+                    let m = &set.items[i];
+                    let resolver = shared.get(&m.namespace).unwrap_or(&none);
+                    async move {
+                        (
+                            position,
+                            plan_one(m, set, pass, resolver, cx, options).await,
+                        )
+                    }
+                })
+                .buffer_unordered(options.concurrency.max(1))
+                .collect()
+                .await;
+        planned.sort_by_key(|(position, _)| *position);
+        for (position, result) in planned {
+            let Planned { row, resolution } = result?;
+            let m = &set.items[level[position]];
+            if let (Some(resolution), Ok(kind)) = (resolution, m.kind.parse::<RefKind>()) {
+                resolvers
+                    .entry(m.namespace.clone())
+                    .or_default()
+                    .set(kind, &m.name, resolution);
+            }
+            rows.push(row);
+        }
+    }
+    Ok(rows)
+}
+
+/// The position of a kind in `for_each_kind!`, the order rows of one level are listed in.
+fn kind_rank(kind: &str) -> usize {
+    let mut rank = 0;
+    macro_rules! dispatch {
+        ($k:ident) => {
+            if kind == <$k as Resource>::kind(&()) {
+                return rank;
+            }
+            rank += 1;
+        };
+    }
+    {
+        use crate::kinds::*;
+        for_each_kind!(dispatch);
+    }
+    rank
+}
+
+/// [`row_for`] or [`removed_row_for`] for `m`'s kind.
+fn plan_one<'a>(
+    m: &'a Manifest,
+    set: &'a Set,
+    pass: Pass,
+    resolver: &'a ManifestResolver,
+    cx: &'a ExternalContext,
+    options: &'a Options,
+) -> BoxFuture<'a, Result<Planned, crate::Error>> {
+    macro_rules! dispatch {
+        ($k:ident) => {
+            if m.kind == <$k as Resource>::kind(&()) {
+                return match pass {
+                    Pass::Current => row_for::<$k>(m, set, resolver, cx, options).boxed(),
+                    Pass::Removed => removed_row_for::<$k>(m, resolver, cx).boxed(),
+                };
+            }
+        };
+    }
+    {
+        use crate::kinds::*;
+        for_each_kind!(dispatch);
+    }
+    let row = error_row(
+        m,
+        &crate::Error::Invalid(format!("unknown kind {}", m.kind)),
+    );
+    async move {
+        Ok(Planned {
+            row,
+            resolution: None,
+        })
+    }
+    .boxed()
+}
+
+/// The next reconcile of `m`, as the operator's apply would decide it. `Err` only for a
+/// transport failure.
+async fn row_for<K: External>(
+    m: &Manifest,
+    set: &Set,
+    resolver: &ManifestResolver,
+    cx: &ExternalContext,
+    options: &Options,
+) -> Result<Planned, crate::Error> {
+    let failed = |e: &crate::Error| Planned {
+        row: error_row(m, e),
+        resolution: Some(Resolution::Blocked),
+    };
+    let obj: K = match serde_json::from_value(m.value.clone()) {
+        Ok(obj) => obj,
+        Err(e) => return Ok(failed(&crate::Error::Serde(e))),
+    };
+    let paused = is_paused(m);
+    // What the operator refuses before reading anything; a paused resource is never applied.
+    if !paused {
+        let policies = obj.management_policies();
+        if let Err(e) = observe_only_check::<K>(policies) {
+            return Ok(failed(&e));
+        }
+        if matches!(K::IDENTITY, Identity::Singleton) {
+            let siblings = set
+                .items
+                .iter()
+                .filter(|s| s.kind == m.kind)
+                .filter_map(|s| serde_json::from_value::<K>(s.value.clone()).ok())
+                .map(Arc::new);
+            if let Some(other) = conflict(siblings, &obj) {
+                return Ok(failed(&crate::Error::Conflict { other }));
+            }
+        }
+    }
+
+    let Looked {
+        desired,
+        not_compared,
+        external,
+        observed,
+    } = match look_up(&obj, resolver, cx).await {
+        Ok(looked) => looked,
+        Err(crate::Error::UnresolvedRef { kind, name }) => {
+            let waits = format!("waits on {kind} {name} ({})", resolver.why(kind, &name));
+            let (action, message) = if paused {
+                (Action::Paused, format!("paused; {waits}"))
+            } else {
+                (Action::Waiting, waits)
+            };
+            return Ok(Planned {
+                row: new_row(m, action, message),
+                resolution: Some(Resolution::Blocked),
+            });
+        }
+        Err(e) if is_transport(&e) => return Err(e),
+        Err(e) => return Ok(failed(&e)),
+    };
+
+    let drift = observed
+        .as_ref()
+        .map(|current| K::drift(&desired, current))
+        .unwrap_or_default();
+    let mut resolution = match (&observed, &external) {
+        (Some(_), Some(id)) => Resolution::Known(id.clone()),
+        _ => Resolution::Blocked,
+    };
+    let (action, message, fields) = if paused {
+        let message = match &observed {
+            None => "paused; not on the box".to_owned(),
+            Some(_) if drift.is_empty() => "paused; in sync".to_owned(),
+            Some(_) => format!("paused; the box differs at {}", summarize(&drift)),
+        };
+        (Action::Paused, message, drift)
+    } else {
+        let step = reconcile::plan(
+            observed.as_ref(),
+            &desired,
+            external.as_deref(),
+            obj.management_policies(),
+            K::METHODS.create.is_some(),
+            drift,
+        );
+        match step {
+            Ok(Step::Create) => {
+                resolution = Resolution::Create;
+                (Action::Create, "create".to_owned(), Vec::new())
+            }
+            Ok(Step::Missing { why }) => (Action::Missing, why, Vec::new()),
+            Ok(Step::InSync) => (Action::InSync, "in sync".to_owned(), Vec::new()),
+            Ok(Step::Update { drift, .. }) => {
+                let message = format!("update: {}", summarize(&drift));
+                (Action::Update, message, drift)
+            }
+            Ok(Step::Drift { drift }) => {
+                let message = format!("drift at {}; policy forbids update", summarize(&drift));
+                (Action::Drift, message, drift)
+            }
+            Err(e) => return Ok(failed(&e)),
+        }
+    };
+    let values = if options.verbose {
+        field_values::<K>(&fields, &desired, observed.as_ref())
+    } else {
+        Vec::new()
+    };
+    let mut row = new_row(m, action, message);
+    row.fields = fields;
+    row.not_compared = not_compared;
+    row.values = values;
+    Ok(Planned {
+        row,
+        resolution: Some(resolution),
+    })
+}
+
+/// What the operator's cleanup would do with `m`'s box object once `m` leaves the cluster.
+/// `Err` only for a transport failure.
+async fn removed_row_for<K: External>(
+    m: &Manifest,
+    resolver: &ManifestResolver,
+    cx: &ExternalContext,
+) -> Result<Planned, crate::Error> {
+    let failed = |row| Planned {
+        row,
+        resolution: None,
+    };
+    let obj: K = match serde_json::from_value(m.value.clone()) {
+        Ok(obj) => obj,
+        Err(e) => return Ok(failed(error_row(m, &crate::Error::Serde(e)))),
+    };
+    let looked = match look_up(&obj, resolver, cx).await {
+        Ok(looked) => looked,
+        Err(crate::Error::UnresolvedRef { kind, name }) => {
+            let message = format!(
+                "cannot be looked up: waits on {kind} {name} ({})",
+                resolver.why(kind, &name)
+            );
+            return Ok(failed(new_row(m, Action::Error, message)));
+        }
+        Err(e) if is_transport(&e) => return Err(e),
+        Err(e) => return Ok(failed(error_row(m, &e))),
+    };
+    let removal = match looked.observed {
+        None => gone::<K>(),
+        Some(_) => match removal_decision(&obj) {
+            Ok(removal) => removal,
+            Err(e) => return Ok(failed(new_row(m, Action::Error, e.to_string()))),
+        },
+    };
+    // A box id that is a number says nothing to a reader; the resource name does.
+    let object = match (K::IDENTITY, &looked.external) {
+        (Identity::Integer { .. }, _) | (_, None) => m.name.clone(),
+        (_, Some(id)) => id.clone(),
+    };
+    let mut row = new_row(m, Action::Removed, removal_message(&object, &removal));
+    row.removal = Some(removal);
+    let resolution = looked
+        .observed
+        .is_some()
+        .then_some(looked.external)
+        .flatten()
+        .map(Resolution::Known);
+    Ok(Planned { row, resolution })
+}
+
+/// The desired state and the box object, as the operator's apply finds them.
+struct Looked {
+    /// `forProvider` with references resolved and secret references removed.
+    desired: Value,
+    /// Pointers of the fields the removed secret references would fill.
+    not_compared: Vec<String>,
+    external: Option<String>,
+    observed: Option<Value>,
+}
+
+/// References resolved through `resolver`, secret references stripped (the CLI has no Secret
+/// values), then the box object: by the external-name annotation (status is not available
+/// offline) or a singleton's service name, else by the kind's `MATCH_BY` fields.
+async fn look_up<K: External>(
+    obj: &K,
+    resolver: &ManifestResolver,
+    cx: &ExternalContext,
+) -> Result<Looked, crate::Error> {
+    let mut desired = serde_json::to_value(obj.for_provider())?;
+    resolve_refs::<K>(&mut desired, resolver).await?;
+    let not_compared = strip_secret_refs(&mut desired)?;
+    let mut external = obj
+        .annotations()
+        .get(annotations::EXTERNAL_NAME)
+        .cloned()
+        .or_else(singleton_name::<K>);
+    let mut observed = match &external {
+        Some(id) => K::observe(cx, id).await?,
+        None => None,
+    };
+    if observed.is_none()
+        && external.is_none()
+        && let Some(found) = K::find(cx, &desired).await?
+    {
+        external = K::external_name_of(&found);
+        if external.is_some() {
+            observed = Some(found);
+        }
+    }
+    Ok(Looked {
+        desired,
+        not_compared,
+        external,
+        observed,
+    })
+}
+
+/// The box value and the desired value at each pointer, the box's secrets redacted.
+fn field_values<K: Kind>(
+    fields: &[String],
+    desired: &Value,
+    observed: Option<&Value>,
+) -> Vec<FieldValue> {
+    let mut observed = observed.cloned().unwrap_or(Value::Null);
+    redact(&mut observed, K::SECRET_ENTRY);
+    redact(&mut observed, K::SECRET_BODY);
+    let at = |v: &Value, p: &str| v.pointer(p).cloned().unwrap_or(Value::Null);
+    fields
+        .iter()
+        .map(|p| FieldValue {
+            pointer: p.clone(),
+            observed: at(&observed, p),
+            desired: at(desired, p),
+        })
+        .collect()
+}
+
+fn new_row(m: &Manifest, action: Action, message: impl Into<String>) -> Row {
+    Row {
+        kind: m.kind.to_owned(),
+        namespace: m.namespace.clone(),
+        name: m.name.clone(),
+        action,
+        message: message.into(),
+        fields: Vec::new(),
+        not_compared: Vec::new(),
+        removal: None,
+        values: Vec::new(),
+        role_denied: false,
+    }
+}
+
+fn error_row(m: &Manifest, e: &crate::Error) -> Row {
+    let mut row = new_row(m, Action::Error, e.to_string());
+    row.role_denied = matches!(
+        e,
+        crate::Error::Role { .. } | crate::Error::Api(truenas_api::Error::RoleDenied { .. })
+    );
+    row
+}
+
+/// The box cannot be reached or will not talk to this client: no row can be planned.
+fn is_transport(e: &crate::Error) -> bool {
+    use truenas_api::Error as E;
+    matches!(
+        e,
+        crate::Error::Api(
+            E::Transport(_)
+                | E::Tls(_)
+                | E::Disconnected { .. }
+                | E::NotConnected { .. }
+                | E::Closed { .. }
+                | E::Timeout { .. }
+                | E::ApiVersionUnsupported { .. }
+                | E::AuthFailed
+        )
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -669,5 +1161,629 @@ mod tests {
         assert!(!Plan::new(vec![row(Action::Error, "x")]).all_role_denied());
         assert!(!Plan::new(vec![]).all_role_denied());
         assert!(!busy.all_role_denied());
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use truenas_api::{Client, Credentials, Endpoint, ReconnectConfig, secret::Secret};
+    use truenas_mock::{MockBox, Reply, TEST_KEY};
+
+    use super::*;
+    use crate::{external::ExternalContext, kind::Kind, kinds::*};
+
+    /// Every kind's read method answers with nothing.
+    fn empty_box(m: &MockBox) {
+        macro_rules! register {
+            ($k:ident) => {
+                m.on(<$k as Kind>::METHODS.read.name, |_| Reply::ok(json!([])));
+            };
+        }
+        for_each_kind!(register);
+        m.on("system.version", |_| Reply::ok(json!("TrueNAS-25.10.5")));
+        m.on("system.info", |_| {
+            Reply::ok(json!({"hostname": "nas.example.test"}))
+        });
+    }
+
+    /// A query method over `entries`: the entries matching every `[field, "=", value]` filter.
+    fn table(m: &MockBox, method: &str, entries: Value) {
+        m.on(method, move |params| {
+            let filters = params
+                .first()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let rows: Vec<Value> = entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| {
+                    filters
+                        .iter()
+                        .all(|f| f[1] == json!("=") && e.get(f[0].as_str().unwrap()) == Some(&f[2]))
+                })
+                .cloned()
+                .collect();
+            Reply::ok(Value::Array(rows))
+        });
+    }
+
+    fn compression(v: &str) -> Value {
+        json!({"parsed": v, "value": v, "rawvalue": v.to_lowercase(), "source": "LOCAL"})
+    }
+
+    fn box_dataset(name: &str) -> Value {
+        json!({"id": name, "name": name, "type": "FILESYSTEM", "user_properties": {},
+               "compression": compression("LZ4")})
+    }
+
+    async fn connect(m: &MockBox) -> ExternalContext {
+        let client = Client::builder(
+            Endpoint::parse(&m.url()).unwrap(),
+            Credentials {
+                username: "admin".into(),
+                api_key: Secret::new(TEST_KEY),
+            },
+        )
+        .call_timeout(Duration::from_millis(500))
+        .reconnect(ReconnectConfig {
+            initial: Duration::from_secs(30),
+            max: Duration::from_secs(30),
+            give_up_after: None,
+        })
+        .connect()
+        .await
+        .unwrap();
+        ExternalContext::new(client)
+    }
+
+    fn load(text: &str) -> Set {
+        manifests::load_stream(text, "t.yaml", Some("ns")).unwrap()
+    }
+
+    async fn try_plan(
+        m: &MockBox,
+        current: &str,
+        base: Option<&str>,
+        opts: Options,
+    ) -> Result<Plan, Error> {
+        let cx = connect(m).await;
+        let base = base.map(load);
+        plan(&load(current), base.as_ref(), &cx, &opts).await
+    }
+
+    async fn plan_text(m: &MockBox, current: &str, base: Option<&str>, opts: Options) -> Plan {
+        try_plan(m, current, base, opts).await.unwrap()
+    }
+
+    fn doc(kind: &str, group: &str, name: &str, spec: &str) -> String {
+        format!(
+            "---\napiVersion: {group}.truenas.vcc.sh/v1alpha1\nkind: {kind}\nmetadata:\n  name: {name}\nspec:\n  providerConfigRef:\n    name: nas\n{spec}"
+        )
+    }
+
+    fn dataset(name: &str, for_provider: &str, extra: &str) -> String {
+        doc(
+            "Dataset",
+            "storage",
+            name,
+            &format!("  forProvider:\n{for_provider}{extra}"),
+        )
+    }
+
+    fn ssh(name: &str) -> String {
+        doc(
+            "SshSettings",
+            "system",
+            name,
+            "  forProvider:\n    tcpport: 22\n",
+        )
+    }
+
+    fn snapshot_task(name: &str, dataset: &str) -> String {
+        doc(
+            "SnapshotTask",
+            "storage",
+            name,
+            &format!(
+                "  forProvider:\n    naming_schema: auto-%Y\n    datasetRef:\n      name: {dataset}\n"
+            ),
+        )
+    }
+
+    fn user(spec: &str) -> String {
+        doc(
+            "User",
+            "accounts",
+            "alice",
+            &format!("  forProvider:\n    username: alice\n    full_name: Alice\n{spec}"),
+        )
+    }
+
+    fn row<'p>(plan: &'p Plan, namespace: &str, name: &str) -> &'p Row {
+        plan.rows
+            .iter()
+            .find(|r| r.namespace == namespace && r.name == name)
+            .unwrap_or_else(|| panic!("no row {namespace}/{name} in {plan:#?}"))
+    }
+
+    fn no_writes(m: &MockBox) {
+        for r in m.received() {
+            let method = r.method.as_str();
+            assert!(
+                !(method.ends_with(".create")
+                    || method.ends_with(".update")
+                    || method.ends_with(".delete")),
+                "the plan wrote: {method}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn create_update_in_sync_and_drift_rows() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let mut media = box_dataset("tank/media");
+        media["comments"] = json!("films");
+        table(&m, "pool.dataset.query", json!([media]));
+        m.on("ssh.config", |_| {
+            Reply::ok(json!({"id": 1, "tcpport": 22, "passwordauth": false}))
+        });
+        let text = [
+            ssh("ssh"),
+            dataset("media", "    name: tank/media\n    compression: ZSTD\n", ""),
+            dataset("backups", "    name: tank/backups\n", ""),
+            dataset(
+                "media",
+                "    name: tank/media\n    compression: ZSTD\n",
+                "  managementPolicies: [Observe]\n",
+            )
+            .replace("  name: media\n", "  name: media\n  namespace: other\n"),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let order: Vec<(&str, &str)> = plan
+            .rows
+            .iter()
+            .map(|r| (r.namespace.as_str(), r.name.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("ns", "backups"),
+                ("ns", "media"),
+                ("other", "media"),
+                ("ns", "ssh")
+            ]
+        );
+
+        let create = row(&plan, "ns", "backups");
+        assert_eq!(create.action, Action::Create);
+        assert_eq!(create.message, "create");
+
+        let update = row(&plan, "ns", "media");
+        assert_eq!(update.action, Action::Update);
+        assert_eq!(update.fields, ["/compression"]);
+        assert_eq!(update.message, "update: /compression");
+        assert!(update.values.is_empty(), "values only with verbose");
+
+        let drift = row(&plan, "other", "media");
+        assert_eq!(drift.action, Action::Drift);
+        assert_eq!(drift.fields, ["/compression"]);
+        assert_eq!(
+            drift.message,
+            "drift at /compression; policy forbids update"
+        );
+
+        let in_sync = row(&plan, "ns", "ssh");
+        assert_eq!(in_sync.action, Action::InSync);
+        assert_eq!(in_sync.message, "in sync");
+
+        assert_eq!(
+            plan.summary,
+            Summary {
+                create: 1,
+                update: 1,
+                drift: 1,
+                in_sync: 1,
+                ..Summary::default()
+            }
+        );
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waiting_rows_follow_their_targets() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let text = [
+            snapshot_task("hourly", "backups"),
+            snapshot_task("daily", "nowhere"),
+            snapshot_task("weekly", "archive"),
+            dataset("backups", "    name: tank/backups\n", ""),
+            // Not on the box and may not be created: missing, so what depends on it is blocked.
+            dataset(
+                "archive",
+                "    name: tank/archive\n",
+                "  managementPolicies: [Observe]\n",
+            ),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        assert_eq!(row(&plan, "ns", "backups").action, Action::Create);
+        assert_eq!(row(&plan, "ns", "archive").action, Action::Missing);
+        for (name, message) in [
+            ("hourly", "waits on Dataset backups (created above)"),
+            ("daily", "waits on Dataset nowhere (not in DIR)"),
+            ("weekly", "waits on Dataset archive (blocked above)"),
+        ] {
+            let r = row(&plan, "ns", name);
+            assert_eq!(r.action, Action::Waiting, "{name}");
+            assert_eq!(r.message, message);
+            assert_eq!(r.symbol(), '?');
+        }
+        assert!(m.received_for("pool.snapshottask.query").is_empty());
+        // Waiting rows come after the level that holds their targets.
+        let last: Vec<&str> = plan.rows[2..].iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(last, ["daily", "hourly", "weekly"]);
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reference_in_a_match_by_field_is_resolved_before_find() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "pool.dataset.query",
+            json!([box_dataset("tank"), box_dataset("tank/media")]),
+        );
+        let text = [
+            dataset(
+                "media",
+                "    name: media\n    parentRef:\n      name: tank\n",
+                "",
+            ),
+            dataset("tank", "    name: tank\n", ""),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        assert_eq!(row(&plan, "ns", "tank").action, Action::InSync);
+        assert_eq!(row(&plan, "ns", "media").action, Action::InSync);
+        let asked: Vec<Value> = m
+            .received_for("pool.dataset.query")
+            .into_iter()
+            .map(|r| r.params[0].clone())
+            .collect();
+        assert!(
+            asked.contains(&json!([["name", "=", "tank/media"]])),
+            "{asked:?}"
+        );
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn secrets_are_stripped_and_listed() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "user.query",
+            json!([{"id": 3, "username": "alice", "full_name": "Alice",
+                    "unixhash": "not-a-real-hash"}]),
+        );
+        let text = user("    passwordSecretRef:\n      name: alice-pw\n      key: password\n");
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let r = row(&plan, "ns", "alice");
+        assert_eq!(r.action, Action::InSync, "{r:?}");
+        assert_eq!(r.not_compared, ["/password"]);
+        for request in m.received() {
+            let body = serde_json::to_string(&request.params).unwrap();
+            assert!(!body.contains("password"), "{}: {body}", request.method);
+        }
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_box_error_is_one_row() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        m.on("ssh.config", |_| {
+            Reply::errname("EINVAL", "ssh is not ready")
+        });
+        let text = [
+            ssh("ssh"),
+            dataset("backups", "    name: tank/backups\n", ""),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let failed = row(&plan, "ns", "ssh");
+        assert_eq!(failed.action, Action::Error);
+        assert!(failed.message.contains("ssh is not ready"), "{failed:?}");
+        assert!(!failed.role_denied);
+        assert_eq!(row(&plan, "ns", "backups").action, Action::Create);
+        assert!(!plan.all_role_denied());
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn role_errors_set_all_role_denied() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        for method in ["ssh.config", "pool.dataset.query"] {
+            m.on(method, |_| Reply::errname("EACCES", "Not authorized"));
+        }
+        let text = [
+            ssh("ssh"),
+            dataset("backups", "    name: tank/backups\n", ""),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        assert_eq!(plan.rows.len(), 2);
+        for r in &plan.rows {
+            assert_eq!(r.action, Action::Error);
+            assert!(r.role_denied, "{r:?}");
+        }
+        assert!(plan.all_role_denied());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn paused_rows_are_observed_but_not_work() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "pool.dataset.query",
+            json!([box_dataset("tank/media"), box_dataset("tank/films")]),
+        );
+        let text = [
+            dataset("media", "    name: tank/media\n    compression: ZSTD\n", "").replace(
+                "metadata:\n",
+                "metadata:\n  annotations:\n    truenas.vcc.sh/paused: \"true\"\n",
+            ),
+            dataset(
+                "films",
+                "    name: tank/films\n    compression: LZ4\n",
+                "  managementPolicies: []\n",
+            ),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let differs = row(&plan, "ns", "media");
+        assert_eq!(differs.action, Action::Paused);
+        assert_eq!(differs.message, "paused; the box differs at /compression");
+        assert_eq!(differs.fields, ["/compression"]);
+        let same = row(&plan, "ns", "films");
+        assert_eq!(same.action, Action::Paused);
+        assert_eq!(same.message, "paused; in sync");
+        assert_eq!(m.received_for("pool.dataset.query").len(), 2);
+        assert!(!plan.has_work());
+        assert_eq!(plan.summary.paused, 2);
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn singleton_conflict_is_an_error_row() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let text = [ssh("b"), ssh("a")].concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        assert_eq!(
+            row(&plan, "ns", "a").message,
+            crate::Error::Conflict { other: "b".into() }.to_string()
+        );
+        assert_eq!(
+            row(&plan, "ns", "b").message,
+            crate::Error::Conflict { other: "a".into() }.to_string()
+        );
+        assert!(plan.rows.iter().all(|r| r.action == Action::Error));
+        assert!(m.received_for("ssh.config").is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_observe_only_kind_with_a_write_policy_is_an_error_row() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let text = doc(
+            "NetworkSettings",
+            "network",
+            "net",
+            "  forProvider:\n    hostname: nas\n",
+        );
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        let r = row(&plan, "ns", "net");
+        assert_eq!(r.action, Action::Error);
+        assert_eq!(r.message, crate::Error::ObserveOnly.to_string());
+        assert!(m.received_for("network.configuration.config").is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn several_provider_configs_need_a_choice() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let text = [
+            dataset("one", "    name: tank/one\n", "").replace("name: nas", "name: a"),
+            dataset("two", "    name: tank/two\n", "").replace("name: nas", "name: b"),
+        ]
+        .concat();
+        let Err(Error::Providers(names)) = try_plan(&m, &text, None, Options::default()).await
+        else {
+            panic!("expected Providers");
+        };
+        assert_eq!(names, BTreeSet::from(["a".to_owned(), "b".to_owned()]));
+
+        let opts = Options {
+            provider_config: Some("a".into()),
+            ..Options::default()
+        };
+        let plan = plan_text(&m, &text, None, opts).await;
+        let names: Vec<&str> = plan.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["one"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removed_rows_come_from_the_base_set() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "pool.dataset.query",
+            json!([
+                box_dataset("tank/scratch"),
+                box_dataset("tank/old"),
+                box_dataset("tank/photos")
+            ]),
+        );
+        table(
+            &m,
+            "sharing.smb.query",
+            json!([{"id": 7, "name": "temp", "path": "/mnt/tank/temp"}]),
+        );
+        let base = [
+            dataset(
+                "scratch",
+                "    name: tank/scratch\n",
+                "  deletionPolicy: Orphan\n",
+            ),
+            doc(
+                "SmbShare",
+                "sharing",
+                "temp",
+                "  deletionPolicy: Delete\n  forProvider:\n    name: temp\n    path: /mnt/tank/temp\n",
+            ),
+            dataset(
+                "old",
+                "    name: tank/old\n",
+                "  deletionPolicy: Delete\n  deleteOptions:\n    recursive: true\n",
+            ),
+            dataset("photos", "    name: tank/photos\n", "  deletionPolicy: Delete\n"),
+            dataset("gone", "    name: tank/gone\n", "  deletionPolicy: Delete\n"),
+        ]
+        .concat();
+        let plan = plan_text(&m, "", Some(&base), Options::default()).await;
+
+        let rows: Vec<(&str, CleanupKind, &str)> = plan
+            .rows
+            .iter()
+            .map(|r| {
+                assert_eq!(r.action, Action::Removed, "{r:?}");
+                (
+                    r.name.as_str(),
+                    r.removal.as_ref().unwrap().cleanup,
+                    r.message.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("gone", CleanupKind::Gone, "nothing on the box"),
+                (
+                    "old",
+                    CleanupKind::Destroy,
+                    "destroy tank/old on the box, recursive, data-bearing"
+                ),
+                (
+                    "photos",
+                    CleanupKind::Refused,
+                    "refused: deleteOptions required; nothing destroyed, the resource would stick"
+                ),
+                (
+                    "scratch",
+                    CleanupKind::Orphan,
+                    "orphan, box keeps tank/scratch"
+                ),
+                ("temp", CleanupKind::Destroy, "destroy temp on the box"),
+            ]
+        );
+        assert_eq!(plan.summary.removed, 5);
+        assert_eq!(plan.summary.destroy, 2);
+        assert_eq!(plan.summary.refused, 1);
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removed_rows_follow_current_rows() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(&m, "pool.dataset.query", json!([box_dataset("tank/old")]));
+        let kept = dataset("kept", "    name: tank/kept\n", "");
+        let base = [
+            kept.clone(),
+            dataset("old", "    name: tank/old\n", "  deletionPolicy: Orphan\n"),
+        ]
+        .concat();
+        let plan = plan_text(&m, &kept, Some(&base), Options::default()).await;
+
+        let rows: Vec<(&str, Action)> = plan
+            .rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.action))
+            .collect();
+        assert_eq!(rows, [("kept", Action::Create), ("old", Action::Removed)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verbose_values_are_redacted() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "user.query",
+            json!([{"id": 3, "username": "alice", "full_name": "Alice",
+                    "shell": "/usr/bin/bash", "unixhash": "not-a-real-hash"}]),
+        );
+        // A desired value at a secret entry pointer, so the box's value at it is shown (redacted).
+        let text = user("    shell: /usr/bin/zsh\n    unixhash: other\n");
+        let opts = Options {
+            verbose: true,
+            ..Options::default()
+        };
+        let plan = plan_text(&m, &text, None, opts).await;
+
+        let r = row(&plan, "ns", "alice");
+        assert_eq!(r.action, Action::Update);
+        assert_eq!(r.fields, ["/shell", "/unixhash"]);
+        let shell = r.values.iter().find(|v| v.pointer == "/shell").unwrap();
+        assert_eq!(shell.observed, json!("/usr/bin/bash"));
+        assert_eq!(shell.desired, json!("/usr/bin/zsh"));
+        let text = serde_json::to_string(&plan).unwrap();
+        assert!(!text.contains("not-a-real-hash"), "{text}");
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn transport_failure_aborts() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let cx = connect(&m).await;
+        let mut state = cx.client.state();
+        m.drop_connections();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while *state.borrow_and_update() == truenas_api::ClientState::Connected {
+                state.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let text = dataset("backups", "    name: tank/backups\n", "");
+        let result = plan(&load(&text), None, &cx, &Options::default()).await;
+        let Err(Error::Operator(e)) = result else {
+            panic!("expected a transport abort, got {result:?}");
+        };
+        assert!(is_transport(&e), "{e:?}");
     }
 }
