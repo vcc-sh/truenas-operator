@@ -1,6 +1,9 @@
 # truenas-operator
 
 [![CI](https://github.com/vcc-sh/truenas-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/vcc-sh/truenas-operator/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/vcc-sh/truenas-operator?sort=semver)](https://github.com/vcc-sh/truenas-operator/releases/latest)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/truenas-operator)](https://artifacthub.io/packages/helm/truenas-operator/truenas-operator)
+[![Docs](https://img.shields.io/badge/docs-vcc--sh.github.io-blue)](https://vcc-sh.github.io/truenas-operator/)
 [![License](https://img.shields.io/github/license/vcc-sh/truenas-operator)](LICENSE)
 
 **Manage a TrueNAS system from Kubernetes.** Datasets, snapshot and replication tasks, shares,
@@ -9,7 +12,7 @@ reviewed in pull requests, applied with `kubectl` or Argo CD or Flux, and kept i
 box by an operator that notices drift. Actions that are not state (a scrub, a replication run)
 are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
 
-**Status: pre-release.** All 82 kinds reconcile; 67 are verified against a TrueNAS 25.10 VM and
+**Status: 0.1.0 released.** All 82 kinds reconcile; 67 are verified against a TrueNAS 25.10 VM and
 15 are implemented but not exercised there (failover, Fibre Channel, KMIP, TrueCommand, JBOFs,
 IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS with no
 driver, a registry with no credentials, TrueNAS Connect). An existing box is adopted with
