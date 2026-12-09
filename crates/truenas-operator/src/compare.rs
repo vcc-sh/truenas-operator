@@ -168,9 +168,29 @@ fn normalize(value: &Value, normalizer: Normalizer) -> Value {
             Normalizer::Path => Value::String(normalize_path(s)),
             Normalizer::Casefold => Value::String(s.to_lowercase()),
             Normalizer::Size => parse_size(s).map_or_else(|| value.clone(), Value::from),
+            Normalizer::San => Value::String(normalize_san(s)),
+            Normalizer::DateTime => epoch_millis(value).map_or_else(|| value.clone(), Value::from),
         },
+        Value::Object(_) if normalizer == Normalizer::DateTime => {
+            epoch_millis(value).map_or_else(|| value.clone(), Value::from)
+        }
         other => other.clone(),
     }
+}
+
+/// Either timestamp encoding to milliseconds; anything else stays as it is and compares plain.
+fn epoch_millis(value: &Value) -> Option<i64> {
+    serde_json::from_value::<truenas_api::datetime::DateTime>(value.clone())
+        .ok()
+        .map(|d| d.timestamp_millis())
+}
+
+fn normalize_san(s: &str) -> String {
+    ["DNS:", "IP:", "email:", "URI:"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+        .unwrap_or(s)
+        .to_string()
 }
 
 fn normalize_path(s: &str) -> String {
@@ -220,11 +240,25 @@ fn equal_lists_or_leaves(desired: &Value, observed: &Value, unordered: bool) -> 
                 return false;
             }
             if unordered {
-                let mut w: Vec<String> = want.iter().map(Value::to_string).collect();
-                let mut h: Vec<String> = have.iter().map(Value::to_string).collect();
-                w.sort();
-                h.sort();
-                w == h
+                // Every desired item matches a distinct observed one, by the same rule as an
+                // ordered item (an object matches on the desired fields: the box adds defaults
+                // such as a portal listener's `port`). The most specific desired items claim
+                // theirs first, so `{ip}` cannot take the one `{ip, port}` needed.
+                let mut used = vec![false; have.len()];
+                let mut by_specificity: Vec<&Value> = want.iter().collect();
+                by_specificity.sort_by_key(|d| {
+                    std::cmp::Reverse(d.as_object().map_or(0, serde_json::Map::len))
+                });
+                by_specificity.into_iter().all(|d| {
+                    have.iter().zip(used.iter_mut()).any(|(o, taken)| {
+                        if !*taken && equal_lists_or_leaves(d, o, false) {
+                            *taken = true;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                })
             } else {
                 want.iter()
                     .zip(have)
@@ -423,6 +457,84 @@ mod tests {
                 &mode("group", Mode::IdOf)
             ),
             ["/group"]
+        );
+    }
+
+    #[test]
+    fn san_entries_match_without_their_type_prefix() {
+        // `certificate.query` returns `DNS:host` for a `san` of `host`; a user may write either.
+        let desired = json!({ "san": ["tnop.example.test", "IP:192.0.2.10"] });
+        let observed = json!({ "san": ["DNS:tnop.example.test", "IP:192.0.2.10"] });
+        let m = mode("san", Mode::Normalized(Normalizer::San));
+        assert!(diff(&desired, &observed, &m).is_empty());
+        let other = json!({ "san": ["DNS:other.example.test", "IP:192.0.2.10"] });
+        assert_eq!(diff(&desired, &other, &m), vec!["/san".to_string()]);
+    }
+
+    #[test]
+    fn unordered_object_items_match_on_the_desired_fields() {
+        // `iscsi.portal.create` takes `listen: [{ip}]` and the entry adds `port` to each item.
+        let desired = json!({"listen": [{"ip": "0.0.0.0"}, {"ip": "::"}]});
+        let observed =
+            json!({"listen": [{"ip": "::", "port": 3260}, {"ip": "0.0.0.0", "port": 3260}]});
+        assert!(diff(&desired, &observed, &unordered("listen")).is_empty());
+        let other =
+            json!({"listen": [{"ip": "::", "port": 3260}, {"ip": "10.0.0.1", "port": 3260}]});
+        assert_eq!(diff(&desired, &other, &unordered("listen")), ["/listen"]);
+        // A desired item may match only one observed item: two of the same want two.
+        let doubled = json!({"listen": [{"ip": "::"}, {"ip": "::"}]});
+        assert_eq!(diff(&doubled, &observed, &unordered("listen")), ["/listen"]);
+        // A less specific item must not claim the one observed item a more specific one needs.
+        let mixed = json!({"listen": [{"ip": "0.0.0.0"}, {"ip": "0.0.0.0", "port": 3261}]});
+        let two_ports =
+            json!({"listen": [{"ip": "0.0.0.0", "port": 3261}, {"ip": "0.0.0.0", "port": 3260}]});
+        assert!(diff(&mixed, &two_ports, &unordered("listen")).is_empty());
+    }
+
+    #[test]
+    fn timestamps_compare_across_both_encodings() {
+        let m = mode("expires_at", Mode::Normalized(Normalizer::DateTime));
+        let desired = json!({"expires_at": "2027-01-01T00:00:00Z"});
+        assert!(
+            diff(
+                &desired,
+                &json!({"expires_at": {"$date": 1_798_761_600_000i64}}),
+                &m
+            )
+            .is_empty()
+        );
+        assert!(
+            diff(
+                &desired,
+                &json!({"expires_at": "2027-01-01T01:00:00+01:00"}),
+                &m
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &desired,
+                &json!({"expires_at": {"$date": 1_798_761_600_001i64}}),
+                &m
+            ),
+            ["/expires_at"]
+        );
+        // Null (no expiry) on both sides is in sync; a string that is not a timestamp compares plain.
+        assert!(
+            diff(
+                &json!({"expires_at": null}),
+                &json!({"expires_at": null}),
+                &m
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &json!({"expires_at": "never"}),
+                &json!({"expires_at": null}),
+                &m
+            ),
+            ["/expires_at"]
         );
     }
 

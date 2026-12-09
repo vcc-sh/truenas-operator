@@ -298,7 +298,10 @@ impl Inner {
                     })
             }
         };
-        handshake("core.set_options", vec![json!({ "legacy_jobs": false })]).await?;
+        // Legacy job behaviour: a job method answers with its id at once and the result comes
+        // through `core.get_jobs`. Without it the box blocks until the job ends and answers with
+        // the result, so the id, which a restarted caller resumes from, is never seen.
+        handshake("core.set_options", vec![json!({ "legacy_jobs": true })]).await?;
         let session = {
             // The one place the key is read: into the login frame, which is sent and dropped.
             let login = json!({

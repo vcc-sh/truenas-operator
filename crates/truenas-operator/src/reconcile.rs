@@ -41,9 +41,10 @@ use crate::{
         AppliedSecret, Condition, ConditionType, DeletionPolicy, Managed, ManagementPolicies,
         ManagementPolicy, ProviderConfig, Reason, merge_conditions,
     },
-    external::{Deletion, External, JobBracket},
+    external::{Deletion, External, ExternalContext, JobBracket},
+    hooks,
     kind::{Identity, Kind},
-    kinds::{Dataset, Group, RefKind, SnapshotTask, User, VirtualMachine},
+    kinds::RefKind,
     metrics::{ExternalAction, Metrics, ReconcileOutcome},
     provider::Providers,
     refs::{KubeResolver, references, resolve_refs},
@@ -208,6 +209,8 @@ fn reason_for(err: &Error) -> Reason {
         Error::Conflict { .. } => Reason::Conflict,
         Error::DeleteOptionsRequired => Reason::DeleteOptionsRequired,
         Error::JobPending(_) => Reason::JobPending,
+        Error::ObserveOnly => Reason::ObserveOnly,
+        Error::Hook { .. } => Reason::HookFailed,
         Error::Api(truenas_api::Error::ApiVersionUnsupported { .. }) => {
             Reason::ApiVersionUnsupported
         }
@@ -335,11 +338,50 @@ fn create_only<K: Kind>(pointer: &str) -> bool {
         .any(|c| pointer == *c || pointer.starts_with(&format!("{c}/")))
 }
 
+/// The update body: the drifted top-level fields, or all of `forProvider` for a kind whose update
+/// method validates the whole body.
+pub fn body_for_update<K: Kind>(desired: &Value, drift: &[String]) -> Value {
+    if K::UPDATE_FULL {
+        desired.clone()
+    } else {
+        update_body(desired, drift)
+    }
+}
+
 /// An observed box object as `status.atProvider` may show it: secret fields redacted.
-pub fn at_provider<K: Kind>(mut observed: Value) -> Value {
+pub fn at_provider<K: External>(observed: Value) -> Value {
+    let mut observed = K::at_provider(observed);
     redact(&mut observed, K::SECRET_ENTRY);
     redact(&mut observed, K::SECRET_BODY);
     observed
+}
+
+/// An observe-only kind with a policy that allows a write: refused before anything is read, so
+/// a CRD edited past the schema's `enum` still cannot make the operator write.
+pub fn observe_only_check<K: Kind>(policies: &ManagementPolicies) -> Result<(), Error> {
+    if K::OBSERVE_ONLY
+        && (policies.allows(ManagementPolicy::Create)
+            || policies.allows(ManagementPolicy::Update)
+            || policies.allows(ManagementPolicy::Delete))
+    {
+        return Err(Error::ObserveOnly);
+    }
+    Ok(())
+}
+
+/// The update, then every `after_update` hook in order. A failed update runs no hook; a failed
+/// hook is [`Error::Hook`], the update already applied.
+pub async fn update_with_hooks<K: External>(
+    cx: &ExternalContext,
+    external: &str,
+    body: Value,
+) -> Result<Value, Error> {
+    let updated = K::update(cx, external, body).await?;
+    for hook in K::AFTER_UPDATE {
+        info!(hook = %hook, "running hook after update");
+        hooks::run(cx, *hook).await?;
+    }
+    Ok(updated)
 }
 
 async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result<Action, Error> {
@@ -348,6 +390,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result
     let name = obj.name_any();
     let policies = obj.management_policies();
     let supports_create = K::METHODS.create.is_some();
+    observe_only_check::<K>(policies)?;
 
     if matches!(K::IDENTITY, Identity::Singleton)
         && let Some(other) = conflict(cc.store.state(), obj)
@@ -569,7 +612,8 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, cc: &Controlled<K>) -> Result
             });
         }
         Step::Update { id, drift } => {
-            let updated = K::update(&cx, &id, update_body(&desired, &drift)).await?;
+            let updated =
+                update_with_hooks::<K>(&cx, &id, body_for_update::<K>(&desired, &drift)).await?;
             info!(external = %id, fields = ?drift, "updated");
             ctx.metrics
                 .external_action(K::kind(&()), ExternalAction::Update);
@@ -629,8 +673,12 @@ pub fn cleanup_decision(
     policies: &ManagementPolicies,
     data_bearing: bool,
     delete_options: Option<&Value>,
+    observe_only: bool,
 ) -> Cleanup {
     match policy {
+        // An observe-only kind never writes, a delete included, whatever a CRD edited past its
+        // schema let through; orphaning (rather than an error) lets the resource go.
+        _ if observe_only => Cleanup::Orphan,
         DeletionPolicy::Orphan => Cleanup::Orphan,
         DeletionPolicy::Delete if !policies.allows(ManagementPolicy::Delete) => Cleanup::Orphan,
         DeletionPolicy::Delete if data_bearing && delete_options.is_none() => Cleanup::Refuse,
@@ -649,6 +697,7 @@ async fn cleanup<K: External>(obj: &K, cc: &Controlled<K>) -> Result<Action, Err
         obj.management_policies(),
         K::DATA_BEARING,
         options.as_ref(),
+        K::OBSERVE_ONLY,
     ) {
         Cleanup::Orphan => debug!("orphaning box object"),
         Cleanup::Refuse => return Err(Error::DeleteOptionsRequired),
@@ -699,7 +748,9 @@ fn waiting_on(err: &Error) -> Option<Condition> {
         | Error::Finalizer(_)
         | Error::DeleteOptionsRequired
         | Error::Conflict { .. }
-        | Error::JobPending(_) => None,
+        | Error::JobPending(_)
+        | Error::ObserveOnly
+        | Error::Hook { .. } => None,
     }
 }
 
@@ -959,7 +1010,7 @@ fn dependents<K: Kind>(
 
 /// Re-reconcile the `K`s that reference an `R` whenever that `R` changes (it may just have
 /// gained its external name).
-fn watch_referenced<K: External, R: Managed>(
+pub(crate) fn watch_referenced<K: External, R: Managed>(
     controller: Controller<K>,
     kube: &kube::Client,
     kind: RefKind,
@@ -991,17 +1042,7 @@ pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: Cancellati
         store: controller.store(),
     });
     for kind in referenced {
-        controller = match kind {
-            RefKind::Dataset => watch_referenced::<K, Dataset>(controller, &ctx.kube, kind),
-            RefKind::Group => watch_referenced::<K, Group>(controller, &ctx.kube, kind),
-            RefKind::SnapshotTask => {
-                watch_referenced::<K, SnapshotTask>(controller, &ctx.kube, kind)
-            }
-            RefKind::User => watch_referenced::<K, User>(controller, &ctx.kube, kind),
-            RefKind::VirtualMachine => {
-                watch_referenced::<K, VirtualMachine>(controller, &ctx.kube, kind)
-            }
-        };
+        controller = kind.watch(controller, &ctx.kube);
     }
     // A changed ProviderConfig (new box, rotated key) re-reconciles what uses it.
     let store = controller.store();
@@ -1048,7 +1089,7 @@ mod tests {
     use super::*;
     use crate::{
         crd::{AppliedSecret, DeletionPolicy, ManagementPolicies, ManagementPolicy},
-        kinds::{SshSettings, User},
+        kinds::{Dataset, SshSettings, StaticRoute, User},
     };
 
     fn all() -> ManagementPolicies {
@@ -1058,7 +1099,7 @@ mod tests {
     #[test]
     fn data_bearing_delete_without_options_is_refused() {
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &all(), true, None),
+            cleanup_decision(DeletionPolicy::Delete, &all(), true, None, false),
             Cleanup::Refuse
         );
     }
@@ -1070,7 +1111,8 @@ mod tests {
                 DeletionPolicy::Delete,
                 &all(),
                 true,
-                Some(&json!({"recursive": false}))
+                Some(&json!({"recursive": false})),
+                false
             ),
             Cleanup::Delete(Some(json!({"recursive": false})))
         );
@@ -1079,16 +1121,22 @@ mod tests {
     #[test]
     fn orphan_never_deletes_and_non_data_bearing_needs_no_options() {
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Orphan, &all(), true, Some(&json!({}))),
+            cleanup_decision(
+                DeletionPolicy::Orphan,
+                &all(),
+                true,
+                Some(&json!({})),
+                false
+            ),
             Cleanup::Orphan
         );
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &all(), false, None),
+            cleanup_decision(DeletionPolicy::Delete, &all(), false, None, false),
             Cleanup::Delete(None)
         );
         let observe = ManagementPolicies(vec![ManagementPolicy::Observe]);
         assert_eq!(
-            cleanup_decision(DeletionPolicy::Delete, &observe, false, None),
+            cleanup_decision(DeletionPolicy::Delete, &observe, false, None, false),
             Cleanup::Orphan,
             "Delete not in the policies orphans"
         );
@@ -1134,6 +1182,72 @@ mod tests {
             vec!["/encryption_options/passphrase".to_string()]
         );
         assert!(unsendable_secrets::<Dataset>(&desired, &v2, &v2).is_empty());
+    }
+
+    #[test]
+    fn a_full_update_kind_sends_the_whole_desired_body() {
+        use crate::kinds::MailSettings;
+        let desired = json!({"fromemail": "nas@example.test", "fromname": "nas", "smtp": false});
+        let drift = vec!["/fromname".to_string()];
+        assert_eq!(
+            body_for_update::<SshSettings>(
+                &json!({"tcpport": 22, "passwordauth": false}),
+                &["/tcpport".to_string()]
+            ),
+            json!({"tcpport": 22})
+        );
+        assert_eq!(body_for_update::<MailSettings>(&desired, &drift), desired);
+    }
+
+    #[test]
+    fn boolean_delete_options_pass_verbatim() {
+        // `iscsi.extent.delete [id, remove]`: the option is one boolean, present is the gate.
+        let policies = all();
+        assert_eq!(
+            cleanup_decision(
+                DeletionPolicy::Delete,
+                &policies,
+                true,
+                Some(&json!(false)),
+                false
+            ),
+            Cleanup::Delete(Some(json!(false)))
+        );
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &policies, true, None, false),
+            Cleanup::Refuse
+        );
+    }
+
+    #[test]
+    fn observe_only_kind_is_never_deleted_from_the_box() {
+        // Even with Delete allowed and asked for: the finalizer path writes nothing either.
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &all(), false, None, true),
+            Cleanup::Orphan
+        );
+        assert_eq!(
+            cleanup_decision(DeletionPolicy::Delete, &all(), true, Some(&json!({})), true),
+            Cleanup::Orphan
+        );
+    }
+
+    #[test]
+    fn observe_only_kind_refuses_writes() {
+        assert!(matches!(
+            observe_only_check::<StaticRoute>(&all()),
+            Err(Error::ObserveOnly)
+        ));
+        assert!(
+            observe_only_check::<StaticRoute>(&ManagementPolicies(vec![ManagementPolicy::Update]))
+                .is_err()
+        );
+        assert!(
+            observe_only_check::<StaticRoute>(&ManagementPolicies(vec![ManagementPolicy::Observe]))
+                .is_ok()
+        );
+        assert!(observe_only_check::<StaticRoute>(&ManagementPolicies(vec![])).is_ok());
+        assert!(observe_only_check::<User>(&all()).is_ok());
     }
 
     #[test]

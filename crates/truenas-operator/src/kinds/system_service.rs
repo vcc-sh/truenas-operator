@@ -11,7 +11,7 @@ use crate::{
     compare::{self, Rules},
     crd::managed::managed_kind,
     external::{Deletion, External, ExternalContext, JobBracket, call, read},
-    kind::{Identity, Kind, Method, Methods, Mode, Ref, Roles},
+    kind::{Hook, Identity, Kind, Method, Methods, Mode, Ref, Roles},
     kinds::RefKind,
 };
 
@@ -97,6 +97,9 @@ impl Kind for SystemService {
     const SECRET_BODY: &'static [&'static str] = &[];
     const SECRET_ENTRY: &'static [&'static str] = &[];
     const CREATE_ONLY: &'static [&'static str] = &[];
+    const OBSERVE_ONLY: bool = false;
+    const AFTER_UPDATE: &'static [Hook] = &[];
+    const UPDATE_FULL: bool = false;
     const REFS: &'static [Ref] = &[];
     const PARENT: Option<RefKind> = None;
     const DATA_BEARING: bool = false;

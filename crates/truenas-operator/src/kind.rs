@@ -66,6 +66,13 @@ pub enum Normalizer {
     Casefold,
     /// Unit strings (`1G`, `512M`) and integers to bytes.
     Size,
+    /// A subject alternative name without its `DNS:`/`IP:`/`email:`/`URI:` type prefix (the box
+    /// returns `DNS:host` for a `san` written as `host`).
+    San,
+    /// An RFC 3339 string or the middleware's `{"$date": ms}` to milliseconds since the epoch
+    /// (the box reports every timestamp in the second form). Inferred for `format: date-time`
+    /// body fields.
+    DateTime,
 }
 
 /// A `…Ref`/`…Refs` sibling of a `forProvider` field.
@@ -81,6 +88,25 @@ pub struct Ref {
     pub format: Option<&'static str>,
     /// The field is a list and the sibling a list of names.
     pub list: bool,
+}
+
+/// A call made after a successful update because the update alone does not take effect; the
+/// overlay's `after_update` names them from this closed set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hook {
+    /// `system.general.ui_restart`: UI address, port and protocol changes.
+    UiRestart,
+    /// `service.reload` of the named service.
+    ServiceReload(&'static str),
+}
+
+impl std::fmt::Display for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UiRestart => f.write_str("ui-restart"),
+            Self::ServiceReload(service) => write!(f, "service-reload:{service}"),
+        }
+    }
 }
 
 /// A kind the build generated from the overlay: its `forProvider` is JSON validated by the CRD
@@ -110,6 +136,14 @@ pub trait Kind: Managed {
     const PARENT: Option<RefKind>;
     const DATA_BEARING: bool;
     const ROLES: Roles;
+    /// The kind admits `managementPolicies: [Observe]` only: its correct after-update hook is
+    /// not implemented, so a write could leave the box in a state the operator cannot finish.
+    const OBSERVE_ONLY: bool;
+    /// Calls made, in order, after a successful update.
+    const AFTER_UPDATE: &'static [Hook];
+    /// The update method validates the whole body (`mail.update` wants `fromemail` every time),
+    /// so an update sends all of `forProvider`, not the drifted fields alone.
+    const UPDATE_FULL: bool;
     /// Options sent as the second parameter of every query (`extra` is per-service: a dataset
     /// is read without its child tree).
     fn query_options() -> serde_json::Value {

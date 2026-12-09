@@ -19,6 +19,7 @@ pub mod op {
 
 #[cfg(not(truenas_api_fixture))]
 pub mod client;
+pub mod datetime;
 #[cfg(not(truenas_api_fixture))]
 pub mod error;
 pub mod job;

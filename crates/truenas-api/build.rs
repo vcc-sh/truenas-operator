@@ -37,6 +37,9 @@ const DEFAULT_SPEC: &str = "specs/v25.10.5.json";
 const SECRETS: &str = "secrets.toml";
 /// The definition name standing for `crate::secret::Secret`; renders as `types::Secret`.
 const SECRET_DEF: &str = "__Secret";
+/// The definition every `format: date-time` string is replaced by, rendered as
+/// `crate::datetime::DateTime`: the middleware writes `{"$date": ms}`, not an RFC 3339 string.
+const DATETIME_DEF: &str = "__DateTime";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TRUENAS_API_SPEC");
@@ -188,6 +191,9 @@ impl Defs {
             let global = map[&name].clone();
             self.insert(&global, schema, origin);
         }
+        self.table
+            .entry(DATETIME_DEF.to_string())
+            .or_insert(serde_json::json!({"type": "string"}));
         map
     }
 }
@@ -277,6 +283,15 @@ fn rewrite_refs(v: &mut Value, map: &BTreeMap<String, String>) {
         }
         m.remove("title");
         m.remove("default");
+        if m.get("format").and_then(Value::as_str) == Some("date-time")
+            && m.get("type").and_then(Value::as_str) == Some("string")
+        {
+            m.clear();
+            m.insert(
+                "$ref".to_string(),
+                Value::String(format!("#/definitions/{DATETIME_DEF}")),
+            );
+        }
         if let Some(Value::String(r)) = m.get_mut("$ref") {
             if let Some(local) = r.strip_prefix("#/$defs/") {
                 let global = map
@@ -441,6 +456,9 @@ impl Op {
         let map_r = defs.merge_side(&mut returns, &origin_r);
         rewrite_refs(&mut accepts, &map_a);
         rewrite_refs(&mut returns, &map_r);
+        defs.table
+            .entry(DATETIME_DEF.to_string())
+            .or_insert(serde_json::json!({"type": "string"}));
 
         let required: BTreeSet<String> = accepts["required"]
             .as_array()
@@ -614,6 +632,11 @@ fn generate_types(defs: &Defs) -> (String, BTreeMap<String, String>) {
             "crate::secret::Secret",
             std::iter::empty(),
         );
+        settings.with_replacement(
+            rust_name(DATETIME_DEF),
+            "crate::datetime::DateTime",
+            std::iter::empty(),
+        );
         for name in fallbacks.keys() {
             settings.with_replacement(rust_name(name), "::serde_json::Value", std::iter::empty());
         }
@@ -635,6 +658,9 @@ fn generate_types(defs: &Defs) -> (String, BTreeMap<String, String>) {
                 let mut src = prettyplease::unparse(&file);
                 if defs.table.contains_key(SECRET_DEF) {
                     src.push_str("pub use crate::secret::Secret;\n");
+                }
+                if defs.table.contains_key(DATETIME_DEF) {
+                    src.push_str("pub use crate::datetime::DateTime;\n");
                 }
                 for name in fallbacks.keys() {
                     src.push_str(&format!(
@@ -693,7 +719,7 @@ fn failing_in_isolation(
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for (name, schema) in &defs.table {
-        if already.contains_key(name) || name == SECRET_DEF {
+        if already.contains_key(name) || name == SECRET_DEF || name == DATETIME_DEF {
             continue;
         }
         let mut settings = typify::TypeSpaceSettings::default();
@@ -703,7 +729,16 @@ fn failing_in_isolation(
             "crate::secret::Secret",
             std::iter::empty(),
         );
-        for other in defs.table.keys().filter(|o| *o != name && *o != SECRET_DEF) {
+        settings.with_replacement(
+            rust_name(DATETIME_DEF),
+            "crate::datetime::DateTime",
+            std::iter::empty(),
+        );
+        for other in defs
+            .table
+            .keys()
+            .filter(|o| *o != name && *o != SECRET_DEF && *o != DATETIME_DEF)
+        {
             settings.with_replacement(rust_name(other), "::serde_json::Value", std::iter::empty());
         }
         let mut space = typify::TypeSpace::new(&settings);

@@ -89,6 +89,12 @@ fn main() {
     for r in &ref_kinds {
         out.push_str(&format!("            Self::{r} => crate::refs::external_name_of::<{r}>(client, namespace, name).await,\n"));
     }
+    out.push_str("        }\n    }\n\n");
+    out.push_str("    /// Re-reconcile the `K`s that reference this kind whenever one of its objects changes.\n");
+    out.push_str("    pub fn watch<K: crate::external::External>(self, controller: ::kube::runtime::Controller<K>, kube: &::kube::Client) -> ::kube::runtime::Controller<K> {\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!("            Self::{r} => crate::reconcile::watch_referenced::<K, {r}>(controller, kube, self),\n"));
+    }
     out.push_str("        }\n    }\n}\n\n");
 
     for (k, b) in &bodies {
@@ -113,7 +119,7 @@ fn main() {
         "/// Every CRD this operator serves, `ProviderConfig` first, then the kinds in overlay order.\n\
          pub fn crds() -> Vec<CustomResourceDefinition> {\n\
          \x20   let mut out = vec![crate::crd::ProviderConfig::crd()];\n\
-         \x20   macro_rules! push {\n        ($k:ident) => {\n            out.push(<$k as CustomResourceExt>::crd());\n        };\n    }\n\
+         \x20   macro_rules! push {\n        ($k:ident) => {\n            out.push(crate::crd::restrict_observe_only(<$k as CustomResourceExt>::crd(), <$k as Kind>::OBSERVE_ONLY));\n        };\n    }\n\
          \x20   for_each_kind!(push);\n    out\n}\n",
     );
 
@@ -163,6 +169,14 @@ struct KindEntry {
     delete_options: Option<String>,
     /// `extra` query options sent with every read of a collection kind.
     query_extra: Option<toml::Table>,
+    /// Why the kind admits `Observe` only (its correct hook is not implemented).
+    observe_only: Option<String>,
+    /// Hooks run after a successful update: `ui-restart`, `service-reload:<service>`.
+    #[serde(default)]
+    after_update: Vec<String>,
+    /// The update method validates the whole body: send all of `forProvider` on every update.
+    #[serde(default)]
+    update_full: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -402,11 +416,19 @@ fn build_kind(
         );
     }
 
-    // Comparison modes: inferred ZFS properties, then the overlay's own.
+    // Comparison modes: inferred ZFS properties and timestamps, then the overlay's own.
     let mut compare: BTreeMap<String, String> = BTreeMap::new();
     for (name, schema) in &entry_props {
         if has(name) && is_zfs_property(schema, entry_defs) {
             compare.insert(format!("/{name}"), "Mode::ZfsProperty".into());
+        }
+    }
+    for (name, schema) in body["properties"].as_object().into_iter().flatten() {
+        if is_date_time(schema) {
+            compare.insert(
+                format!("/{name}"),
+                "Mode::Normalized(crate::kind::Normalizer::DateTime)".into(),
+            );
         }
     }
     for (field, mode) in &k.compare {
@@ -416,7 +438,7 @@ fn build_kind(
             "id-of" => Some("Mode::IdOf".to_string()),
             "custom" => Some("Mode::Custom".to_string()),
             other => match other.strip_prefix("normalized:") {
-                Some(n @ ("path" | "casefold" | "size")) => Some(format!(
+                Some(n @ ("path" | "casefold" | "size" | "san" | "datetime")) => Some(format!(
                     "Mode::Normalized(crate::kind::Normalizer::{})",
                     n.to_upper_camel_case()
                 )),
@@ -456,6 +478,22 @@ fn build_kind(
         &mut Vec::new(),
         &mut secret_entry,
     );
+    // A write's result is what the reconciler stores when it carries the identity, so the
+    // secrets of the create and update result models (`api_key.create` answers with the entry
+    // plus the plaintext key) are entry secrets too.
+    for m in [create, update].into_iter().flatten() {
+        let returns = &m["schemas"]["returns"];
+        let defs = returns["$defs"].as_object().unwrap_or(&EMPTY);
+        entry_secrets(
+            &returns["properties"]["result"],
+            None,
+            defs,
+            &secret_fields,
+            "",
+            &mut Vec::new(),
+            &mut secret_entry,
+        );
+    }
     secret_entry.sort();
     secret_entry.dedup();
 
@@ -621,6 +659,16 @@ fn entry_secrets(
 
 fn pointer_of(dotted: &str) -> String {
     format!("/{}", dotted.replace('.', "/"))
+}
+
+/// A body field the API declares as `format: date-time`, directly or as one branch of a
+/// nullable union; the box reports it as `{"$date": ms}`.
+fn is_date_time(schema: &Value) -> bool {
+    let one = |s: &Value| s["type"] == "string" && s["format"] == "date-time";
+    one(schema)
+        || schema["anyOf"]
+            .as_array()
+            .is_some_and(|branches| branches.iter().any(one))
 }
 
 /// An entry field is a ZFS property when it points at a model carrying `rawvalue`, `parsed`
@@ -887,6 +935,12 @@ impl<'a> Transformer<'a> {
                             }
                         }
                     }
+                    // A closed empty object (`EmptyDict`, the "nothing configured" member of a
+                    // union): an object with no fields, not a free-form one.
+                    _ if obj.get("additionalProperties") == Some(&Value::Bool(false)) => {
+                        out.remove("properties");
+                        out.remove("required");
+                    }
                     // A map or a free-form object: keep whatever the user writes.
                     _ => {
                         out.remove("properties");
@@ -1002,7 +1056,8 @@ fn merge_objects(members: &[Value]) -> Value {
                     props.entry(k.clone()).or_default().push(v.clone());
                 }
             }
-            None => preserve = true,
+            // An empty closed object adds nothing; only a free-form member makes the merge opaque.
+            None => preserve |= m[PRESERVE] == true,
         }
         let req: BTreeSet<String> = m["required"]
             .as_array()
@@ -1226,6 +1281,28 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
         "    const CREATE_ONLY: &'static [&'static str] = {};\n",
         str_slice(&b.create_only)
     ));
+    s.push_str(&format!(
+        "    const OBSERVE_ONLY: bool = {};\n",
+        k.observe_only.is_some()
+    ));
+    let hooks: Vec<String> = k
+        .after_update
+        .iter()
+        .map(|h| match h.split_once(':') {
+            None if h == "ui-restart" => "Hook::UiRestart".to_string(),
+            Some(("service-reload", service)) if !service.is_empty() => {
+                format!("Hook::ServiceReload({})", lit(service))
+            }
+            _ => panic!(
+                "kinds.toml: {}: after_update names {h}; the hooks are ui-restart and service-reload:<service>",
+                k.kind
+            ),
+        })
+        .collect();
+    s.push_str(&format!(
+        "    const AFTER_UPDATE: &'static [Hook] = &[{}];\n",
+        hooks.join(", ")
+    ));
     if let Some(extra) = &k.query_extra {
         let extra = serde_json::to_string(extra).expect("a TOML table is JSON");
         s.push_str(&format!(
@@ -1246,6 +1323,10 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
     s.push_str(&format!(
         "    const DATA_BEARING: bool = {};\n",
         k.data_bearing
+    ));
+    s.push_str(&format!(
+        "    const UPDATE_FULL: bool = {};\n",
+        k.update_full
     ));
     s.push_str(&format!(
         "    const ROLES: Roles = Roles {{ read: {}, create: {}, update: {}, delete: {} }};\n",

@@ -231,5 +231,16 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
+    def test_observe_only_and_hooks_are_validated_and_printed(self):
+        kind = ONE_KIND.replace('status = "planned"', 'status = "implemented"\nobserve_only = "commit/checkin needs a design"\nafter_update = ["ui-restart", "service-reload:ssh"]')
+        r, text = run(kind, dump=self.full)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("observe-only: commit/checkin needs a design", text)
+        bad = ONE_KIND.replace('status = "planned"', 'status = "implemented"\nafter_update = ["reboot"]')
+        r, _ = run(bad, dump=self.full)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("after_update", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

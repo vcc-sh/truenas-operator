@@ -77,3 +77,27 @@ impl Job {
             .map_err(|_| UnknownJobState(self.state.clone()))
     }
 }
+
+#[cfg(all(test, not(truenas_api_fixture)))]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_job_decodes_the_middleware_date_encoding() {
+        // The middleware's JSON encoder writes every datetime as `{"$date": <ms since epoch>}`,
+        // not the RFC 3339 string the dump's `format: date-time` suggests.
+        let mut item = truenas_mock::job_item(7, "SUCCESS", json!(true), None);
+        item["time_started"] = json!({ "$date": 1_733_700_000_000_i64 });
+        let job: Job = serde_json::from_value(item).expect("decodes");
+        let started = job.time_started.expect("started is set");
+        assert_eq!(started.0.timestamp_millis(), 1_733_700_000_000);
+        assert!(job.time_finished.is_none());
+        let back = serde_json::to_value(&job).unwrap();
+        assert_eq!(
+            back["time_started"],
+            json!({ "$date": 1_733_700_000_000_i64 })
+        );
+    }
+}

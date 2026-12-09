@@ -2451,6 +2451,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3201,6 +3211,7 @@ dependencies = [
  "kube",
  "parking_lot 0.12.5",
  "prometheus-client",
+ "saphyr-parser",
  "schemars 1.2.3",
  "serde",
  "serde_json",

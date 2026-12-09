@@ -33,7 +33,10 @@ async fn connect_sets_options_logs_in_and_subscribes_in_order() {
         methods,
         ["core.set_options", "auth.login_ex", "core.subscribe"]
     );
-    assert_eq!(received[0].params, vec![json!({ "legacy_jobs": false })]);
+    // Legacy job behaviour: a job method answers with its id and the result arrives through
+    // `core.get_jobs`; without it the box blocks and answers with the result, and the id (what a
+    // restart resumes from) is never seen.
+    assert_eq!(received[0].params, vec![json!({ "legacy_jobs": true })]);
     assert_eq!(received[1].params[0]["mechanism"], "API_KEY_PLAIN");
     assert_eq!(received[1].params[0]["username"], "admin");
     assert_eq!(received[2].params, vec![json!("core.get_jobs")]);

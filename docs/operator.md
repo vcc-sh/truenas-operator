@@ -98,6 +98,19 @@ or by the kind's identifying fields: a dataset's `name`, a user's `username`, a 
 or `path`) and reports drift in `UpToDate` without changing anything. This is how an existing
 box is taken under management one resource at a time.
 
+Three kinds admit `Observe` and nothing else: `Interface`, `StaticRoute` and `NetworkSettings`.
+A change to any of them needs `interface.commit` and `interface.checkin` afterwards and can cut
+the operator off from the box, so until that dance has a design of its own their CRDs reject
+every other policy and the reconciler refuses a write with `Synced=False/ObserveOnly`. Their
+objects can still be adopted and watched for drift.
+
+### After-update hooks
+
+Some settings take effect only after a further call. `SystemGeneralSettings` is followed by
+`system.general.ui_restart` (the UI's address, port, protocol and certificate are read at start).
+The hook runs once, after a successful update; when it fails the resource reports
+`Synced=False/HookFailed` and the update is not repeated, since the box already holds it.
+
 ### References
 
 A field that names another box object takes a reference to the resource that manages it
@@ -126,17 +139,23 @@ and sent once. A secret the update method cannot take (a dataset's encryption op
 at create only) is never sent again: the `UpToDate` condition says the Secret changed and the box
 keeps its value. `status.atProvider` has every secret field the entry carries replaced by
 `<redacted>`, the hashes a `User` entry carries and the display passwords inside a
-`VirtualMachine`'s device list included. A `Dataset` is read without its child tree.
+`VirtualMachine`'s device list included. What a write answers with is redacted the same way: the
+plaintext key `api_key.create` hands out once never reaches `status`. A `Dataset` is read
+without its child tree.
 
 ### Deletion
 
 Deleting a resource never deletes the box object unless the resource asked for it: it needs
 `deletionPolicy: Delete` **and** `Delete` in `managementPolicies`. A data-bearing kind
-(`Dataset`) additionally needs `spec.deleteOptions`, the delete method's own options
-(`recursive`, `force`), so what the delete destroys was spelled out rather than defaulted; a
-`Dataset` deleted with `deletionPolicy: Delete` and no `deleteOptions` stays `Terminating` with
+(`Dataset`, `Snapshot`, `IscsiExtent`, `NvmetNamespace`, `App`) additionally needs
+`spec.deleteOptions`, the delete method's own options (`recursive`, `force`, `remove_ix_volumes`,
+…), so what the delete destroys was spelled out rather than defaulted; a `Dataset` deleted with
+`deletionPolicy: Delete` and no `deleteOptions` stays `Terminating` with
 `Synced=False/DeleteOptionsRequired` until the options are added or the policy is switched to
-`Orphan`. Kinds that have no delete on the box (the settings singletons, `SystemService`) are
+`Orphan`. Where the API's delete takes one boolean rather than an options object
+(`iscsi.extent.delete`'s `remove`), `deleteOptions` is that boolean: `deleteOptions: true`
+removes the extent's backing file, `false` keeps it, and either satisfies the data-bearing check.
+Kinds that have no delete on the box (the settings singletons, `SystemService`, `Disk`) are
 always orphaned.
 
 ### Annotations
@@ -151,9 +170,10 @@ always orphaned.
 
 ### Singletons
 
-The settings kinds (`SmbSettings`, `NfsSettings`, `SshSettings`) describe one object per box.
-Two resources of such a kind in one namespace naming the same `ProviderConfig` both report
-`Synced=False/Conflict`; the box is left as it is until one is removed.
+The settings kinds (`SmbSettings`, `NfsSettings`, `SshSettings`, `MailSettings`,
+`DockerSettings`, …) describe one object per box. Two resources of such a kind in one namespace
+naming the same `ProviderConfig` both report `Synced=False/Conflict`; the box is left as it is
+until one is removed.
 
 ### `SystemService`
 
@@ -162,11 +182,26 @@ the identity, `enable` is a field of `service.update`, and `running` is a `servi
 `service.stop` call made when the observed state disagrees. Nothing is created or deleted;
 deleting the resource leaves the service as it is.
 
+### `App`
+
+`App` is the other hand-written kind: a custom (compose-defined) application. `forProvider` is
+the app's `name`, its `compose` file as a YAML string, and the wanted `state` (`RUNNING`, the
+default, or `STOPPED`). The compose is compared parsed against the configuration the box
+reports, so formatting is not drift; `RUNNING` is met by a `DEPLOYING` app and `STOPPED` by a
+`STOPPING` one, while `CRASHED` meets neither, so a crashed app is restarted. A create sends the
+compose as a custom app; an edited compose is an `app.update`; a changed state is `app.start` or
+`app.stop`. `status.atProvider` keeps the summary (state, version, workloads, portals) and not
+the compose, which may carry secrets in environment variables. `App` is data-bearing: deleting
+one needs `deleteOptions` (`remove_ix_volumes`, `remove_images`, …). Catalog apps are not
+managed; TrueNAS's catalog is the place for those.
+
 ## Reconciling
 
 A reconcile resolves the provider, builds the desired body (references and Secrets resolved),
 observes the box object by external name (or finds it by the identifying fields), compares, and
-acts as the policies allow. Updates send only the fields that differ. An in-sync resource is
+acts as the policies allow. Updates send only the fields that differ, except for the kinds whose
+update method refuses a partial body (`MailSettings`, `UpsSettings`, `AlertService`; `update_full`
+in the overlay), which send the whole `forProvider`. An in-sync resource is
 re-checked every `--poll-interval` (default `5m`); a change to the resource, to a resource it
 references, or to its `ProviderConfig` reconciles it at once. A failed reconcile is retried
 with exponential backoff from 5 s to 10 min; a create whose job is still running is checked
@@ -174,8 +209,9 @@ every 30 s.
 
 Comparing is field by field over the desired body: ZFS properties compare their parsed value
 and `INHERIT` against the entry's `source`; lists the box stores as sets (`groups`, `networks`,
-`bindip`) compare unordered; sizes compare as bytes. A field the kind marks `custom` is
-compared by its own code (`SystemService.running`).
+`bindip`) compare unordered; sizes compare as bytes; timestamps compare as instants whether
+written as RFC 3339 or reported as the middleware's `{"$date": ms}`. A field the kind marks
+`custom` is compared by its own code (`SystemService.running`, an `App`'s compose).
 
 ## Running outside a cluster
 

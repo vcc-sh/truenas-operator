@@ -21,8 +21,10 @@ let client = Client::builder(
 ```
 
 `Endpoint` is scheme, host and port only; the API path is the crate's. Connecting opens one
-WebSocket to `/api/v25.10.5` and runs the same handshake the official client runs:
-`core.set_options` (`legacy_jobs: false`), `auth.login_ex` with `API_KEY_PLAIN`, then
+WebSocket to `/api/v25.10.5` and runs this handshake:
+`core.set_options` (`legacy_jobs: true`, so a job method answers with its id at once and the
+result arrives through `core.get_jobs`; without it the box blocks until the job ends and the id a
+restarted caller resumes from is never seen), `auth.login_ex` with `API_KEY_PLAIN`, then
 `core.subscribe` to `core.get_jobs`. The API key is read exactly once, into the login frame.
 `client.session()` returns the username and roles the login reported.
 
@@ -74,6 +76,11 @@ outcome is unknown. A frame the socket refused to take (the connection died unde
 never reported: the client sends it again on the next connection within the same timeout. `call_with_retry(method, params, RetryPolicy { attempts, backoff })`
 repeats a call on those with jittered exponential backoff. It never retries an `Api` error.
 Server stack traces are dropped on purpose; they carry paths and arguments.
+
+Timestamps (`time_started`, `created_at`, `expires_at`, ...) are `truenas_api::datetime::DateTime`:
+the middleware writes them as `{"$date": <ms since the epoch>}` rather than the RFC 3339 string the
+dump's `format: date-time` suggests, and the type reads both forms and writes the `$date` one. It
+derefs to a `chrono::DateTime<Utc>`.
 
 ## Jobs
 
