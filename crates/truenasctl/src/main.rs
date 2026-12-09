@@ -9,6 +9,8 @@ use tracing_subscriber::EnvFilter;
 
 mod call;
 mod cli;
+mod export;
+mod import;
 mod info;
 mod jobs;
 mod output;
@@ -59,18 +61,27 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    let Cli {
+        connection,
+        output,
+        command,
+    } = cli;
+    // Import reads files only; no box is contacted.
+    if let Command::Import(args) = command {
+        return import::run(args);
+    }
     // Everything that can be checked offline happens before the connection is opened.
-    let prepared = match &cli.command {
+    let prepared = match &command {
         Command::Call(args) => Some(call::prepare(args)?),
-        Command::Info | Command::Jobs(_) => None,
+        Command::Info | Command::Jobs(_) | Command::Export(_) | Command::Import(_) => None,
     };
-    let client = cli.connection.connect().await?;
-    let result = match (&cli.command, prepared) {
-        (Command::Info, _) => info::run(&client, cli.output).await,
-        (Command::Call(args), Some(prepared)) => {
-            call::run(&client, args, prepared, cli.output).await
-        }
-        (Command::Jobs(args), _) => jobs::run(&client, args, cli.output).await,
+    let client = connection.connect().await?;
+    let result = match (command, prepared) {
+        (Command::Info, _) => info::run(&client, output).await,
+        (Command::Call(args), Some(prepared)) => call::run(&client, &args, prepared, output).await,
+        (Command::Jobs(args), _) => jobs::run(&client, &args, output).await,
+        (Command::Export(args), _) => export::run_export(&client, args).await,
+        (Command::Import(_), _) => unreachable!("import returns before connecting"),
         (Command::Call(_), None) => unreachable!("call is prepared before connecting"),
     };
     // Closing is a courtesy to the box; the command's own outcome is what matters.

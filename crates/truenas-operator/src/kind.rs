@@ -144,10 +144,32 @@ pub trait Kind: Managed {
     /// The update method validates the whole body (`mail.update` wants `fromemail` every time),
     /// so an update sends all of `forProvider`, not the drifted fields alone.
     const UPDATE_FULL: bool;
+    /// The read method takes one object (`{"query-filters", "query-options"}`) instead of the
+    /// usual two positional parameters (`ipmi.lan.query`). Set by the build from the API document.
+    const QUERY_OBJECT: bool = false;
     /// Options sent as the second parameter of every query (`extra` is per-service: a dataset
     /// is read without its child tree).
     fn query_options() -> serde_json::Value {
         serde_json::Value::Object(serde_json::Map::new())
+    }
+    /// Options for listing every object of the kind, where a read of one does not suit (a
+    /// dataset list wants the whole tree flat, a single dataset is read without its children).
+    fn list_options() -> serde_json::Value {
+        Self::query_options()
+    }
+    /// The read method's parameters for `filters` and `options`, in the shape the method takes.
+    fn query_params(
+        filters: serde_json::Value,
+        options: serde_json::Value,
+    ) -> Vec<serde_json::Value> {
+        if Self::QUERY_OBJECT {
+            vec![serde_json::json!({
+                "query-filters": filters,
+                "query-options": options,
+            })]
+        } else {
+            vec![filters, options]
+        }
     }
 }
 

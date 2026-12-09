@@ -183,6 +183,26 @@ impl External for App {
         Ok(result.as_array().and_then(|a| a.first().cloned()))
     }
 
+    /// Custom apps only: a catalog app is installed from a catalog with its own values, which
+    /// this kind does not model.
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        let result = read(
+            cx,
+            &QUERY,
+            vec![json!([]), json!({"extra": {"retrieve_config": true}})],
+        )
+        .await?;
+        Ok(result
+            .as_array()
+            .map(|apps| {
+                apps.iter()
+                    .filter(|a| a["custom_app"] == true)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn find(cx: &ExternalContext, desired: &Value) -> Result<Option<Value>, Error> {
         match desired["name"].as_str() {
             Some(name) => Self::observe(cx, name).await,
@@ -293,6 +313,29 @@ impl External for App {
             ),
             other => other,
         }
+    }
+
+    /// The exported `config` (the compose as the box stores it) written back as YAML, with the
+    /// scalars a YAML 1.1 reader would mistake quoted; the reported state folded to the two the
+    /// resource knows (a deploying or crashed app is wanted running, a stopping one stopped).
+    fn import_body(entry: &Value) -> Option<Result<Value, String>> {
+        let name = entry["name"].as_str()?;
+        let Some(config) = entry.get("config").filter(|c| !c.is_null()) else {
+            return Some(Err(
+                "exported without its compose; re-export with --include-app-compose".into(),
+            ));
+        };
+        let compose = match crate::yaml::to_string(config) {
+            Ok(c) => c,
+            Err(e) => return Some(Err(format!("config does not serialize: {e}"))),
+        };
+        let state = match entry["state"].as_str().unwrap_or("RUNNING") {
+            "STOPPED" | "STOPPING" => AppState::Stopped,
+            _ => AppState::Running,
+        };
+        Some(Ok(
+            json!({ "name": name, "compose": compose, "state": state }),
+        ))
     }
 }
 

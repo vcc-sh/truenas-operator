@@ -112,6 +112,28 @@ one version.
   instants across the RFC 3339 and `{"$date": ms}` encodings (`normalized:datetime`, inferred);
   an unordered list matches its most specific desired items first; the UI restart hook uses the
   API's default delay so its reply arrives before the UI goes down.
+- `truenasctl export`: every managed object of the box as YAML, secrets redacted, one file per
+  object under `<plural>/`, with the system's own objects, democratic-csi's and snapshots left
+  out unless `--include-system`, `--include-csi` or `--include-snapshots` ask; stale files
+  pruned. `truenasctl import`: an export becomes manifests that adopt by external name with
+  `managementPolicies: [Observe]`, `…Ref`s for fields naming other exported objects,
+  `…SecretRef`s into one stub Secret, bodies checked against the API document first
+  (`MethodSpec::validate_param` in `truenas-api`; the `import` feature of `truenas-operator`).
+- From the whole-branch review: an `App` exports as its summary unless `--include-app-compose`
+  asks for the compose (its environment may hold secrets), and the import builds the
+  hand-written kinds' own `forProvider` (`SystemService.running` from the state, an `App`'s
+  compose written back with YAML 1.1 scalars quoted); ZFS properties flatten to the API's
+  spelling (`OFF`, `128K`, `16K`) rather than the parsed value; `--out` must be empty or a
+  previous export before anything is pruned; collision suffixes are stable and stay within 63
+  characters; a key that cannot read datasets is reported like any other; management policies
+  are typed end to end; `export` has its own error type.
+- From the live round trip: a query that takes one `{query-filters, query-options}` object
+  (`ipmi.lan.query`) is called that way (`QUERY_OBJECT`, read off the API document); a kind may
+  list with other options than it reads one object (`list_extra`: a dataset list is flat, a
+  single dataset is read without its children); an entry's nested referenced object (a user's
+  `group`, the general settings' `ui_certificate`, private key included) is exported as its id;
+  the `{"$set": [...]}` encoding becomes a list on import; an object an observe-only kind's CRD
+  cannot describe (a physical interface) is skipped with the reason.
 - A closed empty object inside a union (`EmptyDict`, the "nothing configured" member of
   `MailSettings.oauth`) no longer makes the merged schema opaque, so the OAuth secret fields
   keep their `…SecretRef` siblings.

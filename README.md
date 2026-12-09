@@ -27,8 +27,9 @@ policies, references between resources, write-only secrets and a Helm chart
 Milestone 4 is done: the whole surface, 82 kinds, reconciles; 67 are verified against the VM
 and 15 are implemented but not exercised there (failover, Fibre Channel, KMIP, TrueCommand,
 JBOFs, IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS
-with no driver, a registry with no credentials, TrueNAS Connect). Milestone 5, export and import
-of an existing box, is next; the first release follows milestone 6.
+with no driver, a registry with no credentials, TrueNAS Connect). Milestone 5 is done: an
+existing box is adopted with `truenasctl export` and `truenasctl import`, which write resources
+that observe before they manage. The first release follows milestone 6.
 
 Built the way [unifi-operator](https://github.com/vcc-sh/unifi-operator) is: a generated API
 crate, a CLI with export and import, and a kube-rs operator following Crossplane's resource

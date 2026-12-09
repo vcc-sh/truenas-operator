@@ -37,8 +37,13 @@ tracing-subscriber.workspace = true
 truenas-api                  = { path = "../truenas-api" }
 zeroize.workspace            = true
 
+[features]
+# `import`: turn an export into custom resources, checking bodies against the API document.
+import = ["truenas-api/spec"]
+
 [dev-dependencies]
 assert_cmd     = "2.2"
+tempfile       = "3"
 http-body-util = "0.1"
 tower          = { version = "0.5", features = ["util"] }
 truenas-mock   = { path = "../truenas-mock" }

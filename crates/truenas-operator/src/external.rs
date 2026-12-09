@@ -131,6 +131,9 @@ pub trait External: Kind {
         external: &str,
         options: Option<Value>,
     ) -> impl Future<Output = Result<Deletion, Error>> + Send;
+    /// Every object of the kind the box has: the entries of a collection, the one object of a
+    /// singleton.
+    fn list(cx: &ExternalContext) -> impl Future<Output = Result<Vec<Value>, Error>> + Send;
     /// The external name of an observed object: its identity field, integers as decimal strings.
     fn external_name_of(observed: &Value) -> Option<String>;
     /// Pointers of the desired fields the observed object does not match.
@@ -141,6 +144,13 @@ pub trait External: Kind {
     /// unless the kind keeps less.
     fn at_provider(observed: Value) -> Value {
         observed
+    }
+    /// For a hand-written kind, the `forProvider` an exported entry becomes; `None` leaves it
+    /// to the generic conversion (the entry reduced to the create body's fields). `Some(Err)`
+    /// says why the entry cannot be imported, and the import skips it with that warning.
+    fn import_body(entry: &Value) -> Option<Result<Value, String>> {
+        let _ = entry;
+        None
     }
 }
 
@@ -197,7 +207,14 @@ impl<K: Overlay> External for K {
             None => Ok(Some(read(cx, &K::METHODS.read, vec![]).await?)),
             Some(field) => {
                 let filters = json!([[field, "=", id_value::<K>(external)?]]);
-                first_item(read(cx, &K::METHODS.read, vec![filters, K::query_options()]).await?)
+                first_item(
+                    read(
+                        cx,
+                        &K::METHODS.read,
+                        K::query_params(filters, K::query_options()),
+                    )
+                    .await?,
+                )
             }
         }
     }
@@ -220,7 +237,7 @@ impl<K: Overlay> External for K {
             read(
                 cx,
                 &K::METHODS.read,
-                vec![Value::Array(filters), K::query_options()],
+                K::query_params(Value::Array(filters), K::query_options()),
             )
             .await?,
         )
@@ -271,6 +288,25 @@ impl<K: Overlay> External for K {
             Ok(_) => Ok(Deletion::Deleted),
             Err(e) if is_gone(&e) => Ok(Deletion::AlreadyGone),
             Err(e) => Err(e),
+        }
+    }
+
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        if identity_field::<K>().is_none() {
+            return Ok(Self::observe(cx, "").await?.into_iter().collect());
+        }
+        match read(
+            cx,
+            &K::METHODS.read,
+            K::query_params(json!([]), K::list_options()),
+        )
+        .await?
+        {
+            Value::Array(items) => Ok(items),
+            other => Err(Error::Invalid(format!(
+                "{} returned {other} instead of a list",
+                K::METHODS.read.name
+            ))),
         }
     }
 

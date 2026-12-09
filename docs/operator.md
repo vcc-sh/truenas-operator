@@ -195,6 +195,15 @@ the compose, which may carry secrets in environment variables. `App` is data-bea
 one needs `deleteOptions` (`remove_ix_volumes`, `remove_images`, …). Catalog apps are not
 managed; TrueNAS's catalog is the place for those.
 
+## Adopting an existing box
+
+`truenasctl export` writes the box's objects as files and `truenasctl import` turns them into
+resources that adopt by external name with `managementPolicies: [Observe]`; `kubectl apply` of
+the result changes nothing on the box. Read the `UpToDate` condition of each resource: `True`
+means the written `forProvider` is what the box has, and the resource can move to `["*"]`.
+Secret-valued fields come out as `…SecretRef`s into a stub Secret to fill and seal. See
+[`docs/truenasctl.md`](truenasctl.md) for the flags and what is skipped by default.
+
 ## Reconciling
 
 A reconcile resolves the provider, builds the desired body (references and Secrets resolved),

@@ -82,6 +82,14 @@ fn main() {
         ));
     }
     out.push_str("        }\n    }\n\n");
+    out.push_str("    /// The API service of the referenced kind (`Kind::SERVICE`).\n");
+    out.push_str("    pub const fn service(self) -> &'static str {\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!(
+            "            Self::{r} => <{r} as Kind>::SERVICE,\n"
+        ));
+    }
+    out.push_str("        }\n    }\n\n");
     out.push_str(
         "    /// The external name of the referenced resource, if it exists and has one.\n",
     );
@@ -169,6 +177,8 @@ struct KindEntry {
     delete_options: Option<String>,
     /// `extra` query options sent with every read of a collection kind.
     query_extra: Option<toml::Table>,
+    /// `extra` query options for listing every object instead, when a read's do not suit.
+    list_extra: Option<toml::Table>,
     /// Why the kind admits `Observe` only (its correct hook is not implemented).
     observe_only: Option<String>,
     /// Hooks run after a successful update: `ui-restart`, `service-reload:<service>`.
@@ -237,6 +247,8 @@ struct Built {
     for_provider: Value,
     delete_options: Option<(String, Value)>,
     read: (String, bool),
+    /// The read method takes one `{query-filters, query-options}` object, not two parameters.
+    query_object: bool,
     create: Option<(String, bool)>,
     update: Option<(String, bool)>,
     delete: Option<(String, bool)>,
@@ -249,6 +261,24 @@ struct Built {
     refs: Vec<BuiltRef>,
     parent: Option<String>,
     doc: String,
+}
+
+/// Whether a query method takes one object parameter carrying `query-filters` (`ipmi.lan.query`)
+/// rather than the usual `(filters, options)` pair.
+fn query_object(read: &Value) -> bool {
+    let accepts = &read["schemas"]["accepts"];
+    let Some(props) = accepts["properties"].as_object() else {
+        return false;
+    };
+    if props.len() != 1 {
+        return false;
+    }
+    let mut schema = props.values().next().cloned().unwrap_or_default();
+    while let Some(r) = schema.get("$ref").and_then(Value::as_str) {
+        let name = r.rsplit('/').next().unwrap_or_default();
+        schema = accepts["$defs"][name].clone();
+    }
+    schema["properties"].get("query-filters").is_some()
 }
 
 fn method<'a>(methods: &'a BTreeMap<String, Value>, label: &str, name: &str) -> &'a Value {
@@ -584,6 +614,7 @@ fn build_kind(
         for_provider: body,
         delete_options,
         read: named(read, false),
+        query_object: query_object(read),
         create: create.map(|m| named(m, false)),
         update: update.map(|m| named(m, false)),
         delete: delete.map(|m| named(m, false)),
@@ -1248,6 +1279,9 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
         method_lit(&b.update),
         method_lit(&b.delete)
     ));
+    if b.query_object {
+        s.push_str("    const QUERY_OBJECT: bool = true;\n");
+    }
     s.push_str(&format!(
         "    const MATCH_BY: &'static [&'static str] = {};\n",
         str_slice(&k.match_by)
@@ -1307,6 +1341,12 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
         let extra = serde_json::to_string(extra).expect("a TOML table is JSON");
         s.push_str(&format!(
             "    fn query_options() -> serde_json::Value {{\n        serde_json::json!({{\"extra\": {extra}}})\n    }}\n"
+        ));
+    }
+    if let Some(extra) = &k.list_extra {
+        let extra = serde_json::to_string(extra).expect("a TOML table is JSON");
+        s.push_str(&format!(
+            "    fn list_options() -> serde_json::Value {{\n        serde_json::json!({{\"extra\": {extra}}})\n    }}\n"
         ));
     }
     s.push_str(&format!(

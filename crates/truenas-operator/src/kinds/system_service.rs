@@ -126,11 +126,26 @@ impl External for SystemService {
         Ok(result.as_array().and_then(|a| a.first().cloned()))
     }
 
+    async fn list(cx: &ExternalContext) -> Result<Vec<Value>, Error> {
+        let result = read(cx, &QUERY, vec![json!([]), json!({})]).await?;
+        Ok(result.as_array().cloned().unwrap_or_default())
+    }
+
     async fn find(cx: &ExternalContext, desired: &Value) -> Result<Option<Value>, Error> {
         match desired["service"].as_str() {
             Some(name) => Self::observe(cx, name).await,
             None => Ok(None),
         }
+    }
+
+    /// `running` is the entry's `state`; `service` and `enable` are the entry's own.
+    fn import_body(entry: &Value) -> Option<Result<Value, String>> {
+        let service = entry["service"].as_str()?;
+        Some(Ok(json!({
+            "service": service,
+            "enable": entry["enable"].as_bool().unwrap_or(false),
+            "running": is_running(entry),
+        })))
     }
 
     async fn create(
