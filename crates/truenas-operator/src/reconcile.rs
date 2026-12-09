@@ -250,7 +250,7 @@ fn finalizer_outcome(
 }
 
 /// The external name of a singleton kind: there is one object, named after its service.
-fn singleton_name<K: Kind>() -> Option<String> {
+pub fn singleton_name<K: Kind>() -> Option<String> {
     matches!(K::IDENTITY, Identity::Singleton).then(|| K::SERVICE.to_string())
 }
 
@@ -858,7 +858,7 @@ fn poll_interval<K: Managed>(obj: &K, ctx: &Context) -> Duration {
         .unwrap_or(ctx.default_poll)
 }
 
-fn summarize(paths: &[String]) -> String {
+pub fn summarize(paths: &[String]) -> String {
     const MAX: usize = 8;
     let shown: Vec<&str> = paths.iter().take(MAX).map(String::as_str).collect();
     if paths.len() > MAX {
