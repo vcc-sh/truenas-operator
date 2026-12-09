@@ -526,29 +526,74 @@ impl Default for Options {
     }
 }
 
-/// What the operator would do on its next reconcile of every resource in `current`, and, with
-/// `base`, what its cleanup would do for every resource of `base` that `current` no longer has.
+/// A set in dependency levels, as [`order`] gives them.
+struct Ordered {
+    set: Set,
+    levels: Vec<Vec<usize>>,
+}
+
+impl Ordered {
+    fn new(set: Set) -> Result<Self, Error> {
+        let levels = order(&set)?;
+        Ok(Self { set, levels })
+    }
+}
+
+/// The input, checked without the box: the chosen ProviderConfig's resources, and the removed
+/// ones, each in dependency order.
+pub struct Prepared {
+    current: Ordered,
+    removed: Option<Ordered>,
+}
+
+impl Prepared {
+    /// The resources planned for the next reconcile.
+    pub fn resources(&self) -> usize {
+        self.current.set.items.len()
+    }
+
+    /// With a base, the resources it has that the input no longer has.
+    pub fn removed(&self) -> Option<usize> {
+        self.removed.as_ref().map(|r| r.set.items.len())
+    }
+}
+
+/// Everything [`plan`] can check before the box is contacted: the ProviderConfig choice
+/// ([`Error::Providers`], [`Error::ProviderChoice`]) and the reference order of `current` and
+/// of the resources of `base` that `current` no longer has ([`Error::Cycle`]).
+pub fn prepare(current: Set, base: Option<Set>, options: &Options) -> Result<Prepared, Error> {
+    let (current, base) = select_provider(current, base, options)?;
+    let removed = base
+        .map(|base| {
+            let items = base
+                .items
+                .into_iter()
+                .filter(|m| current.get(m.kind, &m.namespace, &m.name).is_none())
+                .collect();
+            Ordered::new(Set { items })
+        })
+        .transpose()?;
+    Ok(Prepared {
+        current: Ordered::new(current)?,
+        removed,
+    })
+}
+
+/// What the operator would do on its next reconcile of every prepared resource, and, with a
+/// base, what its cleanup would do for every resource of the base the input no longer has.
 ///
 /// Reads the box only. A per-resource failure is an [`Action::Error`] row; only a transport
 /// failure (the connection, TLS, the key, the API version) ends the run, as
 /// [`Error::Operator`].
 pub async fn plan(
-    current: &Set,
-    base: Option<&Set>,
+    prepared: Prepared,
     cx: &ExternalContext,
     options: &Options,
 ) -> Result<Plan, Error> {
-    let (current, base) = select_provider(current, base, options)?;
+    let Prepared { current, removed } = prepared;
     let mut resolvers = HashMap::new();
     let mut rows = plan_set(&current, Pass::Current, &mut resolvers, cx, options).await?;
-    if let Some(base) = base {
-        let removed = Set {
-            items: base
-                .items
-                .into_iter()
-                .filter(|m| current.get(m.kind, &m.namespace, &m.name).is_none())
-                .collect(),
-        };
+    if let Some(removed) = removed {
         rows.extend(plan_set(&removed, Pass::Removed, &mut resolvers, cx, options).await?);
     }
     Ok(Plan::new(rows))
@@ -558,16 +603,10 @@ pub async fn plan(
 /// removals are planned against the same box) must name one ProviderConfig at most. A choice
 /// is `namespace/name`, or a bare name that matches one ProviderConfig of the input.
 fn select_provider(
-    current: &Set,
-    base: Option<&Set>,
+    mut current: Set,
+    mut base: Option<Set>,
     options: &Options,
 ) -> Result<(Set, Option<Set>), Error> {
-    let mut current = Set {
-        items: current.items.clone(),
-    };
-    let mut base = base.map(|b| Set {
-        items: b.items.clone(),
-    });
     let mut found = current.provider_configs();
     if let Some(base) = &base {
         found.extend(base.provider_configs());
@@ -618,15 +657,17 @@ struct Planned {
 /// before the next level starts. Rows come out level by level, within a level in kind order,
 /// then namespace, then name.
 async fn plan_set(
-    set: &Set,
+    ordered: &Ordered,
     pass: Pass,
     resolvers: &mut HashMap<String, ManifestResolver>,
     cx: &ExternalContext,
     options: &Options,
 ) -> Result<Vec<Row>, Error> {
+    let set = &ordered.set;
     let none = ManifestResolver::new();
     let mut rows = Vec::with_capacity(set.items.len());
-    for mut level in order(set)? {
+    for level in &ordered.levels {
+        let mut level = level.clone();
         level.sort_by(|&a, &b| {
             let (a, b) = (&set.items[a], &set.items[b]);
             (kind_rank(a.kind), &a.namespace, &a.name).cmp(&(
@@ -1424,8 +1465,37 @@ mod plan_tests {
         opts: Options,
     ) -> Result<Plan, Error> {
         let cx = connect(m).await;
-        let base = base.map(load);
-        plan(&load(current), base.as_ref(), &cx, &opts).await
+        let prepared = prepare(load(current), base.map(load), &opts)?;
+        plan(prepared, &cx, &opts).await
+    }
+
+    #[test]
+    fn prepare_refuses_without_the_box() {
+        let several = [
+            dataset("one", "    name: tank/one\n", "").replace("name: nas", "name: a"),
+            dataset("two", "    name: tank/two\n", "").replace("name: nas", "name: b"),
+        ]
+        .concat();
+        assert!(matches!(
+            prepare(load(&several), None, &Options::default()),
+            Err(Error::Providers(_))
+        ));
+        let cycle = [
+            dataset("a", "    name: a\n    parentRef:\n      name: b\n", ""),
+            dataset("b", "    name: b\n    parentRef:\n      name: a\n", ""),
+        ]
+        .concat();
+        assert!(matches!(
+            prepare(load(&cycle), None, &Options::default()),
+            Err(Error::Cycle(_))
+        ));
+        // A cycle among the removed resources is found offline too.
+        assert!(matches!(
+            prepare(load(""), Some(load(&cycle)), &Options::default()),
+            Err(Error::Cycle(_))
+        ));
+        let prepared = prepare(load(&cycle[..0]), None, &Options::default()).unwrap();
+        assert_eq!((prepared.resources(), prepared.removed()), (0, None));
     }
 
     async fn plan_text(m: &MockBox, current: &str, base: Option<&str>, opts: Options) -> Plan {
@@ -2128,7 +2198,8 @@ mod plan_tests {
         .await
         .unwrap();
         let text = dataset("backups", "    name: tank/backups\n", "");
-        let result = plan(&load(&text), None, &cx, &Options::default()).await;
+        let prepared = prepare(load(&text), None, &Options::default()).unwrap();
+        let result = plan(prepared, &cx, &Options::default()).await;
         let Err(Error::Operator(e)) = result else {
             panic!("expected a transport abort, got {result:?}");
         };

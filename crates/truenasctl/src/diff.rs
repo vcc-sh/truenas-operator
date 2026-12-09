@@ -16,7 +16,7 @@ use truenas_api::Client;
 use truenas_operator::{
     diff::{self, Action, Options, Plan, Row},
     external::ExternalContext,
-    manifests::{self, Set},
+    manifests,
 };
 
 use crate::{exit, git};
@@ -61,13 +61,19 @@ pub struct Outcome {
     pub exit: u8,
 }
 
-/// The input, read before the box is contacted.
-pub struct Prepared {
-    current: Set,
-    base: Option<Set>,
+/// The input, read and checked before the box is contacted.
+pub struct Prepared(diff::Prepared);
+
+fn options(args: &DiffArgs) -> Options {
+    Options {
+        provider_config: args.provider_config.clone(),
+        concurrency: args.concurrency,
+        verbose: args.verbose,
+    }
 }
 
-/// Read the resources, and with `--base` the committed ones, without contacting the box.
+/// Read the resources, and with `--base` the committed ones, then choose the ProviderConfig
+/// and order the references, all without contacting the box.
 pub fn prepare(args: &DiffArgs) -> Result<Prepared> {
     let namespace = args.namespace.as_deref();
     let stdin = args.dir == Path::new("-");
@@ -95,32 +101,31 @@ pub fn prepare(args: &DiffArgs) -> Result<Prepared> {
             Some(set)
         }
     };
-    Ok(Prepared { current, base })
+    let prepared = diff::prepare(current, base, &options(args)).map_err(|e| match e {
+        diff::Error::Providers(names) => anyhow::anyhow!(
+            "the input names several ProviderConfigs ({}); pass --provider-config to choose one",
+            names.into_iter().collect::<Vec<_>>().join(", ")
+        ),
+        diff::Error::ProviderChoice { .. } => anyhow::anyhow!("--provider-config: {e}"),
+        e => anyhow::Error::new(e),
+    })?;
+    Ok(Prepared(prepared))
 }
 
 /// Plan against the box, print the plan, and say what to exit with.
 pub async fn run(client: &Client, args: &DiffArgs, prepared: Prepared) -> Result<Outcome> {
-    let Prepared { current, base } = prepared;
-    let options = Options {
-        provider_config: args.provider_config.clone(),
-        concurrency: args.concurrency,
-        verbose: args.verbose,
-    };
+    let Prepared(prepared) = prepared;
     info!(
-        resources = current.items.len(),
-        base = base.as_ref().map(|b| b.items.len()),
+        resources = prepared.resources(),
+        removed = prepared.removed(),
         "planning"
     );
     let cx = ExternalContext::new(client.clone());
-    let plan = diff::plan(&current, base.as_ref(), &cx, &options)
+    let plan = diff::plan(prepared, &cx, &options(args))
         .await
         .map_err(|e| match e {
             // Unwrapped, so the exit code can tell a role or transport failure apart.
             diff::Error::Operator(e) => anyhow::Error::new(e),
-            diff::Error::Providers(names) => anyhow::anyhow!(
-                "the input names several ProviderConfigs ({}); pass --provider-config to choose one",
-                names.into_iter().collect::<Vec<_>>().join(", ")
-            ),
             e => anyhow::Error::new(e),
         })?;
     match args.format {

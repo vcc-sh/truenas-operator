@@ -228,6 +228,20 @@ fn row<'a>(out: &'a str, head: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no row {head:?} in:\n{out}"))
 }
 
+/// The box was never contacted: no login, no call (`connections` alone counts only open
+/// ones, and the process has exited).
+fn refused_before_connecting(m: &MockBox) {
+    assert_eq!(m.connections(), 0, "refused before connecting");
+    assert!(
+        m.received().is_empty(),
+        "refused before connecting: {:?}",
+        m.received()
+            .iter()
+            .map(|r| r.method.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
 fn no_writes(m: &MockBox) {
     for r in m.received() {
         let method = r.method.as_str();
@@ -463,6 +477,7 @@ async fn several_provider_configs_are_refused_without_the_flag() {
     let err = stderr(&out);
     assert!(err.contains("first") && err.contains("second"), "{err}");
     assert!(err.contains("--provider-config"), "{err}");
+    refused_before_connecting(&m);
 
     let out = run(
         &m,
@@ -495,6 +510,49 @@ async fn several_provider_configs_are_refused_without_the_flag() {
         "{err}"
     );
     assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    no_writes(&m);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_misspelled_provider_config_stops_before_connecting() {
+    let m = MockBox::start().await;
+    stocked_box(&m);
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "ssh.yaml", &ssh());
+
+    let out = run(
+        &m,
+        &[
+            "diff",
+            dir.path().to_str().unwrap(),
+            "--provider-config",
+            "nsa",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("nsa"), "{}", stderr(&out));
+    refused_before_connecting(&m);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_cycle_stops_before_connecting() {
+    let m = MockBox::start().await;
+    stocked_box(&m);
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "cycle.yaml",
+        &[
+            dataset("a", "    name: a\n    parentRef:\n      name: b\n", ""),
+            dataset("b", "    name: b\n    parentRef:\n      name: a\n", ""),
+        ]
+        .concat(),
+    );
+
+    let out = run(&m, &["diff", dir.path().to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("cycle"), "{}", stderr(&out));
+    refused_before_connecting(&m);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -512,7 +570,7 @@ async fn stdin_stream() {
     assert_eq!(row(&rows, "+ Dataset backups"), "create");
     assert_eq!(row(&rows, "= SshSettings ssh"), "in sync");
 
-    let before = m.connections();
+    let before = m.received().len();
     let out = command(&m, &["diff", "-", "--base"])
         .write_stdin(text)
         .output()
@@ -523,7 +581,7 @@ async fn stdin_stream() {
         "{}",
         stderr(&out)
     );
-    assert_eq!(m.connections(), before, "refused before connecting");
+    assert_eq!(m.received().len(), before, "refused before connecting");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -635,7 +693,7 @@ async fn base_outside_a_repository_is_a_usage_error() {
     let out = run(&m, &["diff", dir.path().to_str().unwrap(), "--base"]);
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(stderr(&out).contains("--base"), "{}", stderr(&out));
-    assert_eq!(m.connections(), 0, "refused before connecting");
+    refused_before_connecting(&m);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -718,5 +776,5 @@ async fn a_bad_document_stops_before_connecting() {
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(err.contains("bad.yaml") && err.contains("Bogus"), "{err}");
-    assert_eq!(m.connections(), 0, "refused before connecting");
+    refused_before_connecting(&m);
 }
