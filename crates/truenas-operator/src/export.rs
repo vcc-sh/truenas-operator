@@ -18,7 +18,6 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::{
-    Error,
     crd::Managed,
     external::{External, ExternalContext},
     kind::Kind,
@@ -26,6 +25,29 @@ use crate::{
     secrets::redact,
     yaml,
 };
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{path}: {source}")]
+    Yaml {
+        path: PathBuf,
+        source: serde_yaml_ng::Error,
+    },
+    #[error(
+        "{path}: is not empty and holds no box.yaml; export into an empty directory or a previous export"
+    )]
+    NotAnExport { path: PathBuf },
+    #[error(transparent)]
+    Api(#[from] crate::Error),
+}
+
+impl From<truenas_api::Error> for Error {
+    fn from(e: truenas_api::Error) -> Self {
+        Self::Api(e.into())
+    }
+}
 
 /// What the export includes beyond the user's own objects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,10 +59,13 @@ pub struct Options {
     pub include_csi: bool,
     /// ZFS snapshots: data, not configuration, and often thousands of them.
     pub include_snapshots: bool,
+    /// An `App`'s compose (its `config`), which may carry secrets in environment variables;
+    /// without it an app exports as its summary and cannot be imported.
+    pub include_app_compose: bool,
 }
 
 /// Why an entry was left out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Skip {
     /// The system's own object; the reason names it.
     System(&'static str),
@@ -131,6 +156,70 @@ pub fn redacted<K: Kind>(mut entry: Value) -> Value {
     entry
 }
 
+/// What is written for an entry: what `status.atProvider` would show (an `App` without its
+/// compose, unless asked for), a referenced object the entry nests reduced to its id, and the
+/// kind's secret fields redacted.
+pub fn exported<K: External>(entry: Value, options: &Options) -> Value {
+    let mut kept = if options.include_app_compose {
+        entry
+    } else {
+        K::at_provider(entry)
+    };
+    flatten_nested::<K>(&mut kept);
+    redacted::<K>(kept)
+}
+
+/// A field the entry reports as the referenced object (`group: {id, ...}`, `ui_certificate:
+/// {id, privatekey, ...}`) becomes that object's id: the body's shape, and the nested object's
+/// own secrets never reach the file.
+fn flatten_nested<K: Kind>(entry: &mut Value) {
+    let pointers = K::COMPARE
+        .iter()
+        .filter(|(_, mode)| *mode == crate::kind::Mode::IdOf)
+        .map(|(p, _)| *p)
+        .chain(K::REFS.iter().filter(|r| !r.list).map(|r| r.pointer));
+    for pointer in pointers {
+        if let Some(v @ Value::Object(_)) = entry.pointer_mut(pointer)
+            && let Some(id) = v.get("id").cloned()
+        {
+            *v = id;
+        }
+    }
+}
+
+/// A short, stable tag of a string: FNV-1a, so a collision suffix does not move between runs.
+fn tag(s: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{:06x}", h & 0xff_ffff)
+}
+
+/// `stem` made distinct from every stem already used, within 63 characters: a tag of the
+/// external name first, then a counter.
+fn distinct_stem(stem: &str, external: Option<&str>, used: &BTreeSet<String>) -> String {
+    if !used.contains(stem) {
+        return stem.to_string();
+    }
+    let with = |suffix: &str| {
+        let room = 63 - suffix.len() - 1;
+        let base = stem[..stem.len().min(room)].trim_end_matches('-');
+        format!("{base}-{suffix}")
+    };
+    if let Some(ext) = external {
+        let candidate = with(&tag(ext));
+        if !used.contains(&candidate) {
+            return candidate;
+        }
+    }
+    (2..)
+        .map(|n| with(&n.to_string()))
+        .find(|c| !used.contains(c))
+        .expect("the counter is unbounded")
+}
+
 /// An RFC 1123 label from any string: lower-case `[a-z0-9-]`, runs of anything else collapsed to
 /// one dash, no leading or trailing dash, at most 63 characters, `unnamed` when nothing is left.
 pub fn slug(s: &str) -> String {
@@ -191,6 +280,14 @@ pub async fn run(cx: &ExternalContext, out: &Path, options: &Options) -> Result<
         Err(truenas_api::Error::RoleDenied { .. }) => Value::Null,
         Err(e) => return Err(e.into()),
     };
+    // Pruning removes `*.yaml` files this run did not write from the kind directories, so a
+    // directory that is not a previous export is refused rather than cleaned.
+    let previous_export = out.join("box.yaml").is_file();
+    if !previous_export && fs::read_dir(out).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Err(Error::NotAnExport {
+            path: out.to_path_buf(),
+        });
+    }
     let mut writer = Writer::new(out);
     writer.write(
         Path::new("box.yaml"),
@@ -205,8 +302,24 @@ pub async fn run(cx: &ExternalContext, out: &Path, options: &Options) -> Result<
         }),
     )?;
     let mut report = Report::default();
-    // Datasets first: the CSI rule for shares, extents and snapshots needs them.
-    let mut datasets = Some(Dataset::list(cx).await?);
+    // Datasets first: the CSI rule for shares, extents and snapshots needs them. A key that
+    // cannot read them is reported like any other and the CSI set is empty.
+    let mut datasets = match Dataset::list(cx).await {
+        Ok(d) => Some(d),
+        Err(crate::Error::Role { .. }) => {
+            report.denied.push(Dataset::SERVICE);
+            Some(vec![])
+        }
+        Err(e) => return Err(e.into()),
+    };
+    // The flat list still nests each root's `children`; the entries are exported on their own.
+    if let Some(d) = datasets.as_mut() {
+        for entry in d.iter_mut() {
+            if let Some(o) = entry.as_object_mut() {
+                o.remove("children");
+            }
+        }
+    }
     let csi = csi_datasets(datasets.as_deref().unwrap_or_default());
     macro_rules! one {
         ($k:ident) => {
@@ -221,7 +334,7 @@ pub async fn run(cx: &ExternalContext, out: &Path, options: &Options) -> Result<
         for_each_kind!(one);
     }
     report.written = writer.written.len();
-    report.removed = writer.prune()?;
+    report.removed = if previous_export { writer.prune()? } else { 0 };
     Ok(report)
 }
 
@@ -238,50 +351,33 @@ async fn export_kind<K: External + Managed>(
         Some(e) => e,
         None => match K::list(cx).await {
             Ok(e) => e,
-            Err(Error::Role { .. }) => {
+            Err(crate::Error::Role { .. }) => {
                 report.denied.push(K::SERVICE);
                 return Ok(());
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         },
     };
     writer.dir(Path::new(&plural))?;
     let mut skipped: BTreeMap<Skip, usize> = BTreeMap::new();
-    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let mut used: BTreeSet<String> = BTreeSet::new();
     for entry in entries {
         if let Some(why) = skip::<K>(&entry, csi, options) {
             *skipped.entry(why).or_default() += 1;
             continue;
         }
-        let mut stem = file_stem::<K>(&entry);
-        let n = used.entry(stem.clone()).or_default();
-        *n += 1;
-        if *n > 1 {
-            // Two objects with one identifying slug (`tank/a_b` and `tank/a-b`).
-            match K::external_name_of(&entry) {
-                Some(ext) if slug(&ext) != stem => stem = format!("{stem}-{}", slug(&ext)),
-                _ => stem = format!("{stem}-{n}"),
-            }
-        }
+        // Two objects with one identifying slug (`tank/a_b` and `tank/a-b`): the second gets a
+        // suffix that stays the same from run to run and never a name a third one has.
+        let external = K::external_name_of(&entry);
+        let stem = distinct_stem(&file_stem::<K>(&entry), external.as_deref(), &used);
+        used.insert(stem.clone());
         let path = Path::new(&plural).join(format!("{stem}.yaml"));
-        writer.write(&path, &sorted(redacted::<K>(entry)))?;
+        writer.write(&path, &sorted(exported::<K>(entry, options)))?;
     }
     for (why, n) in skipped {
         report.skipped.push((plural.clone(), why, n));
     }
     Ok(())
-}
-
-impl PartialOrd for Skip {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Skip {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        format!("{self:?}").cmp(&format!("{other:?}"))
-    }
 }
 
 /// JSON with object keys sorted at every level, so a re-export diffs cleanly.
@@ -324,8 +420,10 @@ impl Writer {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
-        let text = yaml::to_string(value)
-            .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
+        let text = yaml::to_string(value).map_err(|source| Error::Yaml {
+            path: path.clone(),
+            source,
+        })?;
         fs::write(&path, text).map_err(|e| io_error(&path, e))?;
         self.written.insert(rel.to_path_buf());
         Ok(())
@@ -350,8 +448,11 @@ impl Writer {
     }
 }
 
-fn io_error(path: &Path, e: io::Error) -> Error {
-    Error::Invalid(format!("{}: {e}", path.display()))
+fn io_error(path: &Path, source: io::Error) -> Error {
+    Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 #[cfg(test)]
@@ -379,7 +480,7 @@ mod tests {
         )));
         assert!(
             skip::<User>(
-                &json!({"username": "steve", "builtin": false}),
+                &json!({"username": "alice", "builtin": false}),
                 &csi,
                 &none()
             )
@@ -543,8 +644,8 @@ mod tests {
             "tank-media"
         );
         assert_eq!(
-            file_stem::<User>(&json!({"id": 3, "username": "steve"})),
-            "steve"
+            file_stem::<User>(&json!({"id": 3, "username": "alice"})),
+            "alice"
         );
         assert_eq!(
             file_stem::<Snapshot>(&json!({"id": "tank/media@now", "name": "tank/media@now"})),
@@ -553,11 +654,74 @@ mod tests {
     }
 
     #[test]
+    fn colliding_stems_stay_distinct_stable_and_within_63_characters() {
+        let mut used = BTreeSet::new();
+        let first = distinct_stem("tank-a-b", Some("tank/a_b"), &used);
+        assert_eq!(first, "tank-a-b");
+        used.insert(first);
+        let second = distinct_stem("tank-a-b", Some("tank/a-b"), &used);
+        assert_ne!(second, "tank-a-b");
+        assert_eq!(
+            second,
+            distinct_stem("tank-a-b", Some("tank/a-b"), &used),
+            "stable"
+        );
+        used.insert(second.clone());
+        // A third collider that would land on the second's name is pushed on.
+        let third = distinct_stem(&second, Some("tank/a-b"), &used);
+        assert_ne!(third, second);
+        // A long stem keeps room for the suffix.
+        let long = "x".repeat(63);
+        used.insert(long.clone());
+        let suffixed = distinct_stem(&long, Some(&"y".repeat(100)), &used);
+        assert!(suffixed.len() <= 63, "{suffixed}");
+        assert!(suffixed.ends_with(&format!("-{}", tag(&"y".repeat(100)))));
+    }
+
+    #[test]
+    fn an_app_exports_without_its_compose_unless_asked() {
+        use crate::kinds::App;
+        let entry = json!({
+            "name": "whoami", "id": "whoami", "state": "RUNNING", "custom_app": true,
+            "config": {"services": {"w": {"environment": {"TOKEN": "not-a-real-token"}}}}
+        });
+        let summary = exported::<App>(entry.clone(), &none());
+        assert!(summary.get("config").is_none(), "{summary}");
+        assert_eq!(summary["name"], "whoami");
+        let full = exported::<App>(
+            entry,
+            &Options {
+                include_app_compose: true,
+                ..none()
+            },
+        );
+        assert_eq!(
+            full["config"]["services"]["w"]["environment"]["TOKEN"],
+            "not-a-real-token"
+        );
+    }
+
+    #[test]
+    fn a_nested_referenced_object_is_exported_as_its_id() {
+        use crate::kinds::SystemGeneralSettings;
+        let user = exported::<User>(
+            json!({"id": 3, "username": "alice", "group": {"id": 5, "bsdgrp_group": "alice"}}),
+            &none(),
+        );
+        assert_eq!(user["group"], 5);
+        let general = exported::<SystemGeneralSettings>(
+            json!({"ui_certificate": {"id": 1, "name": "x", "privatekey": "-----BEGIN PRIVATE KEY-----"}}),
+            &none(),
+        );
+        assert_eq!(general["ui_certificate"], 1, "{general}");
+    }
+
+    #[test]
     fn exported_entries_are_redacted() {
-        let entry = json!({"id": 3, "username": "steve", "unixhash": "$6$abc", "smbhash": "x", "email": null});
+        let entry = json!({"id": 3, "username": "alice", "unixhash": "$6$abc", "smbhash": "x", "email": null});
         let out = redacted::<User>(entry);
         assert_eq!(out["unixhash"], truenas_api::secret::REDACTED);
         assert_eq!(out["smbhash"], truenas_api::secret::REDACTED);
-        assert_eq!(out["username"], "steve");
+        assert_eq!(out["username"], "alice");
     }
 }

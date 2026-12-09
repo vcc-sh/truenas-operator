@@ -8,7 +8,8 @@
 # `custom`; ZFS properties and `format: date-time` fields are inferred), `match_by` (entry fields
 # that identify an adopted object), `delete_options` (the delete method's options model, as a
 # pin), `update_full` (the update method refuses a partial body: send the whole `forProvider`),
-# `observe_only` (the reason the kind admits no write) and `after_update` (hooks). An identity of
+# `observe_only` (the reason the kind admits no write), `after_update` (hooks), `query_extra` and
+# `list_extra` (`extra` query options for reading one object and for listing them all). An identity of
 # `custom` keeps the kind out of the generator; its code is hand-written. Groups become `<group>.truenas.vcc.sh`.
 
 # --- storage -----------------------------------------------------------------------
@@ -31,6 +32,8 @@ ignore   = ["create_ancestors", "inherit_encryption", "encryption", "encryption_
 match_by = ["name"]
 delete_options = "PoolDatasetDeleteOptions"
 query_extra = { retrieve_children = false }
+# Listing wants every dataset, flat; `retrieve_children = false` would stop at the pool roots.
+list_extra  = { flat = true }
 status   = "verified"
 
 [[kind]]
@@ -652,6 +655,9 @@ config   = "system.general.config"
 update   = "system.general.update"
 entry    = "SystemGeneralEntry"
 ignore   = ["rollback_timeout", "ui_restart_delay"]
+# The entry nests the whole certificate (private key included) where the body takes its id.
+refs     = { ui_certificate = "Certificate" }
+compare  = { ui_certificate = "id-of" }
 unordered = ["ui_httpsprotocols", "ui_address", "ui_v6address", "ui_allowlist"]
 after_update = ["ui-restart"]
 status   = "verified"

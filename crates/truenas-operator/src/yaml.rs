@@ -10,11 +10,6 @@ use saphyr_parser::{Event, Parser, ScalarStyle};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-const YAML11_BOOLEANS: &[&str] = &[
-    "y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO", "on", "On", "ON", "off", "Off",
-    "OFF",
-];
-
 /// Serialize as one YAML document, quoting scalars a YAML 1.1 reader would not take as strings.
 pub fn to_string<T: Serialize>(value: &T) -> Result<String, serde_yaml_ng::Error> {
     Ok(quote_yaml11_scalars(&serde_yaml_ng::to_string(value)?))
@@ -166,13 +161,80 @@ fn key_text(key: &Value) -> String {
     }
 }
 
-fn looks_like_yaml11_number(s: &str) -> bool {
-    s.contains('_')
-        && s.strip_prefix(['+', '-'])
-            .unwrap_or(s)
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
-        && s.chars().any(|c| c.is_ascii_digit())
+/// A plain scalar serde wrote bare that YAML 1.1 reads as something other than the string it
+/// is. A bare decimal (`0`, `1024`) is a number serde wrote, since it quotes a string that looks
+/// like one, so it is left alone; everything else serde left bare is a string on its side.
+fn misread_by_yaml11(s: &str) -> bool {
+    if s.is_empty() || matches!(s, "~" | "null" | "Null" | "NULL") {
+        return false;
+    }
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let json_number = digits == "0"
+        || (digits
+            .as_bytes()
+            .first()
+            .is_some_and(|b| (b'1'..=b'9').contains(b))
+            && digits.bytes().all(|b| b.is_ascii_digit()));
+    !json_number && yaml11_scalar(s).is_some()
+}
+
+fn quoted_if_misread(s: &str) -> String {
+    if misread_by_yaml11(s) {
+        format!("\"{s}\"")
+    } else {
+        s.to_string()
+    }
+}
+
+/// A `|`/`>` block scalar header: its content lines are text, whatever they look like.
+fn opens_block(value: &str) -> bool {
+    value.strip_prefix(['|', '>']).is_some_and(|rest| {
+        rest.chars()
+            .all(|c| matches!(c, '-' | '+') || c.is_ascii_digit())
+    })
+}
+
+fn quote_yaml11_scalars(yaml: &str) -> String {
+    let mut out = String::with_capacity(yaml.len());
+    // The indent of the line that opened a block scalar; deeper lines are its content.
+    let mut block: Option<usize> = None;
+    for line in yaml.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some(opened_at) = block {
+            if trimmed.is_empty() || indent > opened_at {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            }
+            block = None;
+        }
+        let (prefix, rest) = match trimmed.strip_prefix("- ") {
+            Some(rest) => ("- ", rest),
+            None => ("", trimmed),
+        };
+        let rest = rest.trim_end();
+        out.push_str(&line[..indent]);
+        out.push_str(prefix);
+        if let Some((key, value)) = rest.split_once(": ") {
+            out.push_str(&quoted_if_misread(key));
+            out.push_str(": ");
+            out.push_str(&quoted_if_misread(value));
+            if opens_block(value) {
+                block = Some(indent);
+            }
+        } else if let Some(key) = rest.strip_suffix(':') {
+            out.push_str(&quoted_if_misread(key));
+            out.push(':');
+        } else {
+            out.push_str(&quoted_if_misread(rest));
+            if opens_block(rest) {
+                block = Some(indent);
+            }
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// What a YAML 1.1 reader makes of a plain scalar that is not a float, or `None` when it is a
@@ -233,29 +295,6 @@ pub fn yaml11_scalar(s: &str) -> Option<Value> {
     Some(Value::from(if negative { -magnitude } else { magnitude }))
 }
 
-fn quote_yaml11_scalars(yaml: &str) -> String {
-    let mut out = String::with_capacity(yaml.len());
-    for line in yaml.lines() {
-        let trimmed = line.trim_start();
-        let value = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.split_once(": ").map(|(_, v)| v))
-            .map(str::trim_end);
-        match value {
-            Some(v) if YAML11_BOOLEANS.contains(&v) || looks_like_yaml11_number(v) => {
-                let head = &line[..line.trim_end().len() - v.len()];
-                out.push_str(head);
-                out.push('"');
-                out.push_str(v);
-                out.push('"');
-            }
-            _ => out.push_str(line),
-        }
-        out.push('\n');
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +321,44 @@ mod tests {
         );
         let back: serde_json::Value = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(back, v);
+    }
+
+    #[test]
+    fn what_a_yaml11_reader_misreads_is_quoted_and_block_scalars_are_left_alone() {
+        let v = serde_json::json!({
+            "services": {"w": {
+                "ports": ["53:53", "8080:80", "53:53/udp"],
+                "environment": {"MODE": "0755", "HEX": "0x1f", "on": "yes", "COUNT": 12, "ZERO": 0},
+                "command": "echo on\nyes\n53:53\n",
+            }},
+            "x-list": [0, 1024, "1_000"],
+        });
+        let yaml = to_string(&v).unwrap();
+        for quoted in [
+            "- \"53:53\"",
+            "- 8080:80",
+            "- 53:53/udp",
+            "MODE: '0755'",
+            "HEX: '0x1f'",
+            "\"on\": \"yes\"",
+            "COUNT: 12",
+            "ZERO: 0",
+            "- 0\n",
+            "- 1024\n",
+            "- \"1_000\"",
+        ] {
+            assert!(yaml.contains(quoted), "{quoted:?} missing in\n{yaml}");
+        }
+        // The block scalar's lines are text and stay as serde wrote them.
+        assert!(yaml.contains("command: |\n"), "{yaml}");
+        assert!(
+            yaml.contains("\n      echo on\n      yes\n      53:53\n"),
+            "{yaml}"
+        );
+        // serde reads it back unchanged, and so does the box's YAML 1.1 reader.
+        let back: serde_json::Value = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back, v);
+        assert_eq!(read_yaml11(&yaml).unwrap(), v);
     }
 
     #[test]

@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 use truenas_mock::{MockBox, Reply, TEST_KEY};
 use truenas_operator::{for_each_kind, kind::Kind, kinds::*};
 
-fn export(m: &MockBox, dir: &Path) -> Output {
+fn export(m: &MockBox, dir: &Path, extra: &[&str]) -> Output {
     let mut cmd = Command::cargo_bin("truenasctl").unwrap();
     cmd.env_clear()
         .env("TRUENAS_URL", m.url())
         .env("TRUENAS_USER", "admin")
         .env("TRUENAS_API_KEY", TEST_KEY)
-        .args(["export", "--out", dir.to_str().unwrap()]);
+        .args(["export", "--out", dir.to_str().unwrap()])
+        .args(extra);
     cmd.output().unwrap()
 }
 
@@ -97,10 +98,21 @@ async fn export_then_import_round_trips_into_adopting_resources() {
     m.on("ssh.config", |_| {
         Reply::ok(json!({"id": 1, "tcpport": 22, "passwordauth": false, "bindiface": []}))
     });
+    m.on("service.query", |_| {
+        Reply::ok(
+            json!([{"id": 11, "service": "ssh", "enable": true, "state": "RUNNING", "pids": [1]}]),
+        )
+    });
+    m.on("app.query", |_| {
+        Reply::ok(
+            json!([{"id": "whoami", "name": "whoami", "state": "RUNNING", "custom_app": true,
+                          "config": {"services": {"w": {"image": "x", "ports": ["53:53"]}}}}]),
+        )
+    });
 
     let tmp = tempfile::tempdir().unwrap();
     let export_dir = tmp.path().join("export");
-    let out = export(&m, &export_dir);
+    let out = export(&m, &export_dir, &["--include-app-compose"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 
     let manifests = tmp.path().join("manifests");
@@ -181,6 +193,20 @@ async fn export_then_import_round_trips_into_adopting_resources() {
     assert_eq!(ssh[0]["metadata"]["name"], "sshsettings");
     assert!(ssh[0]["metadata"].get("annotations").is_none());
 
+    // The hand-written kinds come out as their own forProvider shapes.
+    let services = documents(&manifests.join("systemservices.yaml"));
+    assert_eq!(
+        services[0]["spec"]["forProvider"],
+        json!({"service": "ssh", "enable": true, "running": true})
+    );
+    let apps = documents(&manifests.join("apps.yaml"));
+    let compose = apps[0]["spec"]["forProvider"]["compose"].as_str().unwrap();
+    assert!(
+        compose.contains("\"53:53\""),
+        "a YAML 1.1 scalar is quoted: {compose}"
+    );
+    assert_eq!(apps[0]["spec"]["forProvider"]["state"], "RUNNING");
+
     for entry in fs::read_dir(&manifests).unwrap() {
         let text = fs::read_to_string(entry.unwrap().path()).unwrap();
         assert!(
@@ -188,6 +214,18 @@ async fn export_then_import_round_trips_into_adopting_resources() {
             "a secret value reached a manifest: {text}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_the_operator_does_not_know_is_refused_by_the_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = import(
+        tmp.path(),
+        &tmp.path().join("m"),
+        &["--management-policies", "Bogus"],
+    );
+    assert_ne!(out.status.code(), Some(0));
+    assert!(stderr(&out).contains("Bogus"), "{}", stderr(&out));
 }
 
 #[tokio::test(flavor = "multi_thread")]

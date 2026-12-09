@@ -145,6 +145,13 @@ pub trait External: Kind {
     fn at_provider(observed: Value) -> Value {
         observed
     }
+    /// For a hand-written kind, the `forProvider` an exported entry becomes; `None` leaves it
+    /// to the generic conversion (the entry reduced to the create body's fields). `Some(Err)`
+    /// says why the entry cannot be imported, and the import skips it with that warning.
+    fn import_body(entry: &Value) -> Option<Result<Value, String>> {
+        let _ = entry;
+        None
+    }
 }
 
 /// The external name as the box's identity type.
@@ -200,7 +207,14 @@ impl<K: Overlay> External for K {
             None => Ok(Some(read(cx, &K::METHODS.read, vec![]).await?)),
             Some(field) => {
                 let filters = json!([[field, "=", id_value::<K>(external)?]]);
-                first_item(read(cx, &K::METHODS.read, vec![filters, K::query_options()]).await?)
+                first_item(
+                    read(
+                        cx,
+                        &K::METHODS.read,
+                        K::query_params(filters, K::query_options()),
+                    )
+                    .await?,
+                )
             }
         }
     }
@@ -223,7 +237,7 @@ impl<K: Overlay> External for K {
             read(
                 cx,
                 &K::METHODS.read,
-                vec![Value::Array(filters), K::query_options()],
+                K::query_params(Value::Array(filters), K::query_options()),
             )
             .await?,
         )
@@ -281,7 +295,13 @@ impl<K: Overlay> External for K {
         if identity_field::<K>().is_none() {
             return Ok(Self::observe(cx, "").await?.into_iter().collect());
         }
-        match read(cx, &K::METHODS.read, vec![json!([]), K::query_options()]).await? {
+        match read(
+            cx,
+            &K::METHODS.read,
+            K::query_params(json!([]), K::list_options()),
+        )
+        .await?
+        {
             Value::Array(items) => Ok(items),
             other => Err(Error::Invalid(format!(
                 "{} returned {other} instead of a list",

@@ -1532,6 +1532,11 @@ async fn export_and_import_round_trip() {
             "{} holds a test secret",
             entry.display()
         );
+        assert!(
+            !text.contains("PRIVATE KEY"),
+            "{} holds a private key",
+            entry.display()
+        );
     }
 }
 

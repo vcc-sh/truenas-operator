@@ -11152,6 +11152,15 @@ spec:
                     description: System timezone identifier.
                     minLength: 1
                     type: string
+                  uiCertificateRef:
+                    description: Certificate resource whose external name fills `ui_certificate`.
+                    properties:
+                      name:
+                        description: Name of the resource in this namespace.
+                        type: string
+                    required:
+                    - name
+                    type: object
                   ui_address:
                     description: A list of valid IPv4 addresses which the system will listen on.
                     items:

@@ -52,15 +52,17 @@ async fn export_writes_one_file_per_object_and_prunes_stale_ones() {
     m.on("user.query", |_| {
         Reply::ok(json!([
             {"id": 1, "username": "root", "builtin": true, "unixhash": "not-a-real-hash"},
-            {"id": 3, "username": "steve", "builtin": false, "unixhash": "not-a-real-hash", "smbhash": "not-a-real-hash"}
+            {"id": 3, "username": "alice", "builtin": false, "unixhash": "not-a-real-hash", "smbhash": "not-a-real-hash"}
         ]))
     });
     m.on("ssh.config", |_| {
         Reply::ok(json!({"id": 1, "tcpport": 22, "passwordauth": false}))
     });
+    // A previous export (it holds box.yaml) with a stale file and a file of the user's own.
     let out = tempfile::tempdir().unwrap();
     let dir = out.path();
     fs::create_dir_all(dir.join("datasets")).unwrap();
+    fs::write(dir.join("box.yaml"), "version: TrueNAS-25.10.5\n").unwrap();
     fs::write(dir.join("datasets/gone.yaml"), "name: gone\n").unwrap();
     fs::write(dir.join("README"), "mine\n").unwrap();
 
@@ -82,7 +84,7 @@ async fn export_writes_one_file_per_object_and_prunes_stale_ones() {
         "stale files are pruned"
     );
     assert_eq!(fs::read_to_string(dir.join("README")).unwrap(), "mine\n");
-    assert!(dir.join("users/steve.yaml").exists());
+    assert!(dir.join("users/alice.yaml").exists());
     assert!(
         !dir.join("users/root.yaml").exists(),
         "builtin users are skipped"
@@ -110,6 +112,54 @@ async fn export_writes_one_file_per_object_and_prunes_stale_ones() {
     }
     let err = stderr(&result);
     assert!(err.contains("skipped"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_that_is_neither_empty_nor_an_export_is_refused() {
+    let m = MockBox::start().await;
+    empty_box(&m);
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir_all(out.path().join("apps")).unwrap();
+    fs::write(out.path().join("apps/mine.yaml"), "kind: Deployment\n").unwrap();
+    let result = run(&m, &["export", "--out", out.path().to_str().unwrap()]);
+    assert_ne!(result.status.code(), Some(0));
+    assert!(stderr(&result).contains("box.yaml"), "{}", stderr(&result));
+    assert!(
+        out.path().join("apps/mine.yaml").exists(),
+        "nothing was pruned"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_compose_is_written_only_with_its_flag() {
+    let m = MockBox::start().await;
+    empty_box(&m);
+    m.on("app.query", |_| {
+        Reply::ok(json!([{
+            "id": "whoami", "name": "whoami", "state": "RUNNING", "custom_app": true,
+            "config": {"services": {"w": {"environment": {"TOKEN": "not-a-real-token"}}}}
+        }]))
+    });
+    let out = tempfile::tempdir().unwrap();
+    let result = run(&m, &["export", "--out", out.path().to_str().unwrap()]);
+    assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    let app = fs::read_to_string(out.path().join("apps/whoami.yaml")).unwrap();
+    assert!(
+        !app.contains("not-a-real") && !app.contains("config"),
+        "{app}"
+    );
+    let result = run(
+        &m,
+        &[
+            "export",
+            "--out",
+            out.path().to_str().unwrap(),
+            "--include-app-compose",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    let app = fs::read_to_string(out.path().join("apps/whoami.yaml")).unwrap();
+    assert!(app.contains("TOKEN"), "{app}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

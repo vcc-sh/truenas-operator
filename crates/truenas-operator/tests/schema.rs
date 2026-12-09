@@ -5,8 +5,8 @@ use truenas_operator::{
     crd::Managed,
     kind::{Hook, Identity, Kind, Mode},
     kinds::{
-        ApiKey, Dataset, Group, RefKind, SshSettings, StaticRoute, SystemGeneralSettings, User,
-        VirtualMachine, VmDevice, crds,
+        ApiKey, Dataset, Group, IpmiLan, RefKind, SshSettings, StaticRoute, SystemGeneralSettings,
+        User, VirtualMachine, VmDevice, crds,
     },
 };
 
@@ -269,6 +269,23 @@ fn identities_and_methods_follow_the_overlay() {
     assert_eq!(User::MATCH_BY, ["username"]);
     assert_eq!(Dataset::ROLES.create, ["DATASET_WRITE"]);
     assert!(Dataset::UNORDERED.is_empty() && User::UNORDERED == ["/groups"]);
+}
+
+#[test]
+fn a_query_that_takes_one_object_is_called_that_way() {
+    // ipmi.lan.query takes `{query-filters, query-options}`; every other query takes the pair.
+    const { assert!(IpmiLan::QUERY_OBJECT && !Dataset::QUERY_OBJECT) };
+    assert_eq!(
+        IpmiLan::query_params(json!([["id", "=", 1]]), IpmiLan::query_options()),
+        vec![json!({"query-filters": [["id", "=", 1]], "query-options": {}})]
+    );
+    assert_eq!(
+        Dataset::query_params(json!([]), Dataset::query_options()),
+        vec![json!([]), json!({"extra": {"retrieve_children": false}})]
+    );
+    // One dataset is read without its subtree; a listing wants every dataset, flat.
+    assert_eq!(Dataset::list_options(), json!({"extra": {"flat": true}}));
+    assert_eq!(User::list_options(), User::query_options());
 }
 
 #[test]

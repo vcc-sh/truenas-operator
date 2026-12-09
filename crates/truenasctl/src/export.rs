@@ -11,8 +11,9 @@ use truenas_operator::export::{Options, Skip, run};
 
 #[derive(Args, Debug)]
 pub struct ExportArgs {
-    /// Directory to write into. Created if missing; existing files are overwritten, files for
-    /// objects that no longer exist are removed, other files are left alone.
+    /// Directory to write into: empty, missing, or a previous export (it holds `box.yaml`),
+    /// anything else is refused. In a previous export, files for objects that no longer exist
+    /// are removed and files that are not `*.yaml` are left alone.
     #[arg(long, short, default_value = "export")]
     out: PathBuf,
     /// Also export what the system owns: builtin users, groups, ACL templates and privileges,
@@ -26,6 +27,10 @@ pub struct ExportArgs {
     /// Also export ZFS snapshots (data rather than configuration, often thousands).
     #[arg(long)]
     include_snapshots: bool,
+    /// Also export each App's compose (its environment may hold secrets); without it an app
+    /// exports as its summary and `import` skips it.
+    #[arg(long)]
+    include_app_compose: bool,
 }
 
 pub async fn run_export(client: &Client, args: ExportArgs) -> Result<()> {
@@ -33,6 +38,7 @@ pub async fn run_export(client: &Client, args: ExportArgs) -> Result<()> {
         include_system: args.include_system,
         include_csi: args.include_csi,
         include_snapshots: args.include_snapshots,
+        include_app_compose: args.include_app_compose,
     };
     let cx = truenas_operator::external::ExternalContext::new(client.clone());
     let report = run(&cx, &args.out, &options)

@@ -1,12 +1,13 @@
 //! `truenasctl import`: an export directory becomes manifests that adopt the box's objects.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, str::FromStr};
 
 use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::Value;
 use tracing::{info, warn};
 use truenas_operator::{
+    crd::ManagementPolicy,
     import::{Options, import},
     yaml,
 };
@@ -28,8 +29,8 @@ pub struct ImportArgs {
     provider_config: Option<String>,
     /// `spec.managementPolicies`, comma-separated: `Observe` (default: adopt and report without
     /// writing), `*`, or any of Observe, Create, Update, Delete.
-    #[arg(long, default_value = "Observe", value_delimiter = ',')]
-    management_policies: Vec<String>,
+    #[arg(long, default_value = "Observe", value_delimiter = ',', value_parser = ManagementPolicy::from_str)]
+    management_policies: Vec<ManagementPolicy>,
     /// Name of the stub Secret the `…SecretRef`s point into.
     #[arg(long, default_value = "truenas-secrets")]
     secret_name: String,

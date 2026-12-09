@@ -12,11 +12,11 @@ use std::{
 
 use kube::Resource;
 use serde_json::{Map, Value, json};
-use truenas_api::spec::Spec;
+use truenas_api::spec::{MethodSpec, Spec};
 
 use crate::{
     annotations,
-    crd::Managed,
+    crd::{Managed, ManagementPolicy},
     external::External,
     kind::{Identity, Kind, Mode},
     kinds::RefKind,
@@ -41,6 +41,8 @@ pub enum Error {
     },
     #[error("the vendored API document does not parse: {0}")]
     Spec(String),
+    #[error("the {0} CRD does not serialize: {1}")]
+    Crd(&'static str, String),
 }
 
 /// How the resources are written.
@@ -51,7 +53,7 @@ pub struct Options {
     /// `spec.providerConfigRef.name`; none leaves the default.
     pub provider_config: Option<String>,
     /// `spec.managementPolicies`; `["Observe"]` adopts without ever writing.
-    pub management_policies: Vec<String>,
+    pub management_policies: Vec<ManagementPolicy>,
     /// The stub Secret every `…SecretRef` points into.
     pub secret_name: String,
 }
@@ -61,7 +63,7 @@ impl Default for Options {
         Self {
             namespace: None,
             provider_config: None,
-            management_policies: vec!["Observe".to_string()],
+            management_policies: vec![ManagementPolicy::Observe],
             secret_name: "truenas-secrets".to_string(),
         }
     }
@@ -130,15 +132,20 @@ pub fn import(export_dir: &Path, options: &Options) -> Result<Import, Error> {
             let (service, files) = loaded.next().expect("one entry per kind, in macro order");
             debug_assert_eq!(service, <$k as Kind>::SERVICE);
             let plural = <$k as Resource>::plural(&()).to_string();
+            let fields = for_provider_fields::<$k>()?;
             for f in files {
-                let resource = convert::<$k>(
+                let Some(resource) = convert::<$k>(
                     &f,
+                    &fields,
                     &index,
                     options,
                     spec,
                     &mut secret_keys,
                     &mut out.warnings,
-                )?;
+                )?
+                else {
+                    continue;
+                };
                 out.resources
                     .entry(plural.clone())
                     .or_default()
@@ -174,8 +181,14 @@ fn load<K: Kind + Resource<DynamicType = ()>>(export_dir: &Path) -> Result<Vec<L
         Err(source) => return Err(Error::Io { path: dir, source }),
     };
     let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
+        .map(|e| {
+            e.map(|e| e.path()).map_err(|source| Error::Io {
+                path: dir.clone(),
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
         .filter(|p| p.extension().is_some_and(|x| x == "yaml") && p.is_file())
         .collect();
     paths.sort();
@@ -203,20 +216,48 @@ fn load<K: Kind + Resource<DynamicType = ()>>(export_dir: &Path) -> Result<Vec<L
 /// Hand-written kinds whose `forProvider` is not the API's create body.
 const UNVALIDATED: &[&str] = &["service", "app"];
 
+/// One file's resource; `None` when the kind's own conversion declined it (with a warning).
 fn convert<K: External + Managed>(
     file: &Loaded,
+    fields: &[String],
     index: &Index,
     options: &Options,
     spec: &Spec,
     secret_keys: &mut BTreeMap<String, Value>,
     warnings: &mut Vec<String>,
-) -> Result<Value, Error> {
+) -> Result<Option<Value>, Error> {
     let kind_name = K::kind(&()).to_string();
     let plural = K::plural(&()).to_string();
-    let mut body = body_fields::<K>(&file.entry);
-    flatten_zfs_properties::<K>(&mut body);
-    entry_to_body_shape::<K>(&mut body);
-    validate::<K>(&file.path, &body, spec)?;
+    let mut body = match K::import_body(&file.entry) {
+        Some(Ok(body)) => body,
+        Some(Err(why)) => {
+            warnings.push(format!("{}: skipped: {why}", file.path.display()));
+            return Ok(None);
+        }
+        None => {
+            let mut body = body_fields(&file.entry, fields);
+            unwrap_sets(&mut body);
+            flatten_zfs_properties::<K>(&mut body, spec);
+            entry_to_body_shape::<K>(&mut body);
+            // An observe-only kind never writes, and its CRD (the write schema) may not describe
+            // every object the box has: a physical interface is no bridge, LAG or VLAN. Such an
+            // object cannot be a resource yet, so it is skipped with the reason, not an error.
+            match validate::<K>(&file.path, &body, spec) {
+                Ok(()) => {}
+                Err(Error::Invalid { errors, .. }) if K::OBSERVE_ONLY => {
+                    warnings.push(format!(
+                        "{}: skipped: {} is observe-only and its CRD cannot describe this object ({})",
+                        file.path.display(),
+                        K::kind(&()),
+                        errors.join("; ")
+                    ));
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+            body
+        }
+    };
     secretify::<K>(
         &mut body,
         &plural,
@@ -236,12 +277,12 @@ fn convert<K: External + Managed>(
         metadata["annotations"] = json!({ annotations::EXTERNAL_NAME: ext });
     }
     let mut policies = options.management_policies.clone();
-    if K::OBSERVE_ONLY && policies != ["Observe"] {
+    if K::OBSERVE_ONLY && policies != [ManagementPolicy::Observe] {
         warnings.push(format!(
             "{}: {kind_name} is observe-only; managementPolicies set to [Observe]",
             file.path.display()
         ));
-        policies = vec!["Observe".to_string()];
+        policies = vec![ManagementPolicy::Observe];
     }
     let mut spec_value = json!({
         "managementPolicies": policies,
@@ -250,30 +291,33 @@ fn convert<K: External + Managed>(
     if let Some(pc) = &options.provider_config {
         spec_value["providerConfigRef"] = json!({ "name": pc });
     }
-    Ok(json!({
+    Ok(Some(json!({
         "apiVersion": format!("{}/{}", K::group(&()), K::version(&())),
         "kind": kind_name,
         "metadata": metadata,
         "spec": spec_value,
-    }))
+    })))
+}
+
+/// The `forProvider` property names of a kind, read once from its CRD.
+fn for_provider_fields<K: Managed + Kind>() -> Result<Vec<String>, Error> {
+    let crd = serde_json::to_value(K::crd()).map_err(|e| Error::Crd(K::SERVICE, e.to_string()))?;
+    let props = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
+        ["forProvider"]["properties"];
+    props
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .ok_or_else(|| Error::Crd(K::SERVICE, "forProvider has no properties".into()))
 }
 
 /// The entry reduced to the `forProvider` properties, nulls dropped.
-fn body_fields<K: Managed>(entry: &Value) -> Value {
-    let crd = serde_json::to_value(K::crd()).unwrap_or_default();
-    let props = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
-        ["forProvider"];
-    let keep: Option<Vec<&str>> = props["properties"]
-        .as_object()
-        .map(|p| p.keys().map(String::as_str).collect());
+fn body_fields(entry: &Value, fields: &[String]) -> Value {
     let Some(obj) = entry.as_object() else {
         return Value::Object(Map::new());
     };
     let out: Map<String, Value> = obj
         .iter()
-        .filter(|(k, v)| {
-            !v.is_null() && keep.as_ref().is_none_or(|keep| keep.contains(&k.as_str()))
-        })
+        .filter(|(k, v)| !v.is_null() && fields.contains(k))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     Value::Object(out)
@@ -281,10 +325,11 @@ fn body_fields<K: Managed>(entry: &Value) -> Value {
 
 /// A ZFS property the entry reports as `{parsed, value, source, ...}` becomes its value; one
 /// the dataset inherits or leaves at the default is not the user's and is dropped.
-fn flatten_zfs_properties<K: Kind>(body: &mut Value) {
+fn flatten_zfs_properties<K: Kind>(body: &mut Value, spec: &Spec) {
     let Some(obj) = body.as_object_mut() else {
         return;
     };
+    let param = body_param::<K>(spec);
     for (pointer, mode) in K::COMPARE {
         if *mode != Mode::ZfsProperty {
             continue;
@@ -298,17 +343,40 @@ fn flatten_zfs_properties<K: Kind>(body: &mut Value) {
             obj.remove(field);
             continue;
         }
+        // The create body wants the API's spelling: `ON`/`OFF` where the entry parses a boolean,
+        // `128K` where it parses 131072, but bytes where the schema says integer (`volsize`,
+        // `quota`). Without a schema, only a value that is itself all digits is the number.
         let parsed = prop.get("parsed").cloned().unwrap_or(Value::Null);
-        let flat = if parsed.is_number() || parsed.is_boolean() {
+        let value = prop.get("value").cloned().unwrap_or(Value::Null);
+        let wants_integer = match &param {
+            Some((m, name)) => admits_integer(m.accepts, name, field),
+            None => value
+                .as_str()
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
+        };
+        let flat = if parsed.is_number() && wants_integer {
             parsed
         } else {
-            prop.get("value").cloned().unwrap_or(Value::Null)
+            value
         };
         if flat.is_null() {
             obj.remove(field);
         } else {
             obj.insert(field.to_string(), flat);
         }
+    }
+}
+
+/// The API encodes a Python set as `{"$set": [...]}` (`password_complexity_ruleset`); the body
+/// takes the list.
+fn unwrap_sets(value: &mut Value) {
+    match value {
+        Value::Object(o) if o.len() == 1 && o.get("$set").is_some_and(Value::is_array) => {
+            *value = o.remove("$set").unwrap_or_default();
+        }
+        Value::Object(o) => o.values_mut().for_each(unwrap_sets),
+        Value::Array(items) => items.iter_mut().for_each(unwrap_sets),
+        _ => {}
     }
 }
 
@@ -355,32 +423,94 @@ fn id_of(value: &Value) -> Value {
     }
 }
 
-fn validate<K: Kind>(path: &Path, body: &Value, spec: &Spec) -> Result<(), Error> {
-    if UNVALIDATED.contains(&K::SERVICE) {
-        return Ok(());
+/// The write method the body is checked against and the name of its body parameter: the last
+/// positional one, the whole call for a create, `[id, data]` for an update.
+fn body_param<K: Kind>(spec: &Spec) -> Option<(MethodSpec<'_>, String)> {
+    let method = K::METHODS.create.as_ref().or(K::METHODS.update.as_ref())?;
+    let m = spec.method(method.name)?;
+    let last = m.param_names().last()?.to_string();
+    Some((m, last))
+}
+
+/// Whether the schema of `param` (any of its alternatives) declares `field` as admitting an
+/// integer. `$ref`s resolve through the method's `$defs`.
+fn admits_integer(accepts: &Value, param: &str, field: &str) -> bool {
+    fn deref<'a>(schema: &'a Value, defs: &'a Value) -> &'a Value {
+        match schema.get("$ref").and_then(Value::as_str) {
+            Some(r) => defs
+                .get(r.rsplit('/').next().unwrap_or_default())
+                .map_or(schema, |s| deref(s, defs)),
+            None => schema,
+        }
     }
-    let Some(method) = K::METHODS.create.as_ref().or(K::METHODS.update.as_ref()) else {
-        return Ok(());
+    fn has_integer(schema: &Value, defs: &Value) -> bool {
+        let schema = deref(schema, defs);
+        match schema.get("type") {
+            Some(Value::String(t)) if t == "integer" => return true,
+            Some(Value::Array(ts)) if ts.iter().any(|t| t == "integer") => return true,
+            _ => {}
+        }
+        ["anyOf", "oneOf"]
+            .iter()
+            .filter_map(|k| schema.get(k).and_then(Value::as_array))
+            .flatten()
+            .any(|alt| has_integer(alt, defs))
+    }
+    let defs = accepts.get("$defs").cloned().unwrap_or(Value::Null);
+    let Some(schema) = accepts["properties"].get(param) else {
+        return false;
     };
-    let Some(m) = spec.method(method.name) else {
-        return Ok(());
+    let schema = deref(schema, &defs);
+    let mut alternatives = ["anyOf", "oneOf"]
+        .iter()
+        .filter_map(|k| schema.get(k).and_then(Value::as_array))
+        .flatten()
+        .chain(std::iter::once(schema));
+    alternatives.any(|alt| {
+        deref(alt, &defs)["properties"]
+            .get(field)
+            .is_some_and(|f| has_integer(f, &defs))
+    })
+}
+
+/// How the body fails the write method's schema: `(field pointer, message)` per violation, the
+/// pointer relative to the body (empty for the body as a whole).
+fn violations<K: Kind>(body: &Value, spec: &Spec) -> Vec<(String, String)> {
+    if UNVALIDATED.contains(&K::SERVICE) {
+        return vec![];
+    }
+    let Some((m, last)) = body_param::<K>(spec) else {
+        return vec![];
     };
-    // The body is the last positional parameter: the whole call for a create, `[id, data]` for
-    // an update whose id is not the body's to carry.
-    let names = m.param_names();
-    let Some(last) = names.last() else {
-        return Ok(());
-    };
-    m.validate_param(last, body).map_err(|errs| Error::Invalid {
-        path: path.to_path_buf(),
-        kind: K::SERVICE,
-        errors: errs
+    let prefix = format!("/{last}");
+    match m.validate_param(&last, body) {
+        Ok(()) => vec![],
+        Err(errs) => errs
             .into_iter()
             .map(|e| {
-                if e.path.is_empty() {
-                    e.message
+                // The path names a `forProvider` field, not the parameter it was wrapped in.
+                let field = e.path.strip_prefix(&prefix).unwrap_or(&e.path).to_string();
+                (field, e.message)
+            })
+            .collect(),
+    }
+}
+
+fn validate<K: Kind>(path: &Path, body: &Value, spec: &Spec) -> Result<(), Error> {
+    let errors = violations::<K>(body, spec);
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Invalid {
+        path: path.to_path_buf(),
+        kind: K::SERVICE,
+        errors: errors
+            .into_iter()
+            .map(|(field, message)| {
+                if field.is_empty() {
+                    message
                 } else {
-                    format!("{}: {}", e.path, e.message)
+                    format!("{field}: {message}")
                 }
             })
             .collect(),
@@ -540,6 +670,129 @@ mod tests {
     }
 
     #[test]
+    fn an_object_an_observe_only_crd_cannot_describe_is_skipped_with_the_reason() {
+        // A physical interface: `type` admits only what interface.create can make.
+        let dir = export();
+        write(
+            dir.path(),
+            "interfaces/enp1s0.yaml",
+            json!({"id": "enp1s0", "name": "enp1s0", "type": "PHYSICAL", "description": "lan",
+                   "aliases": [], "ipv4_dhcp": true, "ipv6_auto": false, "mtu": 1500}),
+        );
+        write(
+            dir.path(),
+            "interfaces/br0.yaml",
+            json!({"id": "br0", "name": "br0", "type": "BRIDGE", "bridge_members": ["enp1s0"],
+                   "aliases": [], "ipv4_dhcp": false, "ipv6_auto": false, "mtu": 1500}),
+        );
+        let import = import(dir.path(), &Options::default()).unwrap();
+        let names: Vec<&Value> = import.resources["interfaces"]
+            .iter()
+            .map(|r| &r["metadata"]["name"])
+            .collect();
+        assert_eq!(names, vec![&json!("br0")], "{names:?}");
+        assert!(
+            import
+                .warnings
+                .iter()
+                .any(|w| w.contains("enp1s0") && w.contains("observe-only") && w.contains("type")),
+            "{:?}",
+            import.warnings
+        );
+    }
+
+    #[test]
+    fn a_set_the_api_encodes_as_an_object_becomes_a_list() {
+        let mut v = json!({"rules": {"$set": ["UPPER", "NUMBER"]}, "nested": [{"$set": []}], "keep": {"$set": 1}});
+        unwrap_sets(&mut v);
+        assert_eq!(
+            v,
+            json!({"rules": ["UPPER", "NUMBER"], "nested": [[]], "keep": {"$set": 1}})
+        );
+    }
+
+    #[test]
+    fn zfs_properties_flatten_to_the_api_spelling() {
+        // A LOCAL boolean property, a size with a unit and a zvol's block size are strings in the
+        // create body; a plain count stays a number.
+        let dir = export();
+        let mut fs_entry = dataset("tank/media");
+        fs_entry["atime"] =
+            json!({"parsed": false, "rawvalue": "off", "value": "OFF", "source": "LOCAL"});
+        fs_entry["recordsize"] =
+            json!({"parsed": 131072, "rawvalue": "131072", "value": "128K", "source": "LOCAL"});
+        fs_entry["copies"] = json!({"parsed": 1, "rawvalue": "1", "value": "1", "source": "LOCAL"});
+        write(dir.path(), "datasets/tank-media.yaml", fs_entry);
+        write(
+            dir.path(),
+            "datasets/tank-vol.yaml",
+            json!({
+                "id": "tank/vol", "name": "tank/vol", "type": "VOLUME", "pool": "tank",
+                "volsize": {"parsed": 1073741824, "rawvalue": "1073741824", "value": "1G", "source": "LOCAL"},
+                "volblocksize": {"parsed": 16384, "rawvalue": "16384", "value": "16K", "source": "LOCAL"},
+                "user_properties": {}
+            }),
+        );
+        let import = import(dir.path(), &Options::default()).unwrap();
+        let fp = &one(&import, "datasets", "tank-media")["spec"]["forProvider"];
+        assert_eq!(fp["atime"], "OFF");
+        assert_eq!(fp["recordsize"], "128K");
+        assert_eq!(fp["copies"], 1);
+        assert_eq!(fp["quota"], 0);
+        let vol = &one(&import, "datasets", "tank-vol")["spec"]["forProvider"];
+        assert_eq!(vol["volblocksize"], "16K");
+        assert_eq!(vol["volsize"], 1_073_741_824_u64, "the schema wants bytes");
+    }
+
+    #[test]
+    fn hand_written_kinds_build_their_own_bodies() {
+        use crate::kinds::{app::AppForProvider, system_service::SystemServiceForProvider};
+        let dir = export();
+        write(
+            dir.path(),
+            "systemservices/ssh.yaml",
+            json!({"id": 11, "service": "ssh", "enable": true, "state": "RUNNING", "pids": [1]}),
+        );
+        write(
+            dir.path(),
+            "apps/whoami.yaml",
+            json!({"id": "whoami", "name": "whoami", "state": "DEPLOYING", "custom_app": true,
+                   "config": {"services": {"w": {"image": "x", "ports": ["53:53"]}}}}),
+        );
+        write(
+            dir.path(),
+            "apps/summary-only.yaml",
+            json!({"id": "summary-only", "name": "summary-only", "state": "RUNNING"}),
+        );
+        let import = import(dir.path(), &Options::default()).unwrap();
+        let ssh = &one(&import, "systemservices", "ssh")["spec"]["forProvider"];
+        let parsed: SystemServiceForProvider = serde_json::from_value(ssh.clone()).unwrap();
+        assert!(parsed.enable && parsed.running);
+        let app = &one(&import, "apps", "whoami")["spec"]["forProvider"];
+        let parsed: AppForProvider = serde_json::from_value(app.clone()).unwrap();
+        assert_eq!(parsed.state, crate::kinds::app::AppState::Running);
+        assert!(
+            parsed.compose.contains("\"53:53\""),
+            "a YAML 1.1 scalar is quoted: {}",
+            parsed.compose
+        );
+        assert!(
+            !import.resources["apps"]
+                .iter()
+                .any(|r| r["metadata"]["name"] == "summary-only"),
+            "an app exported without its compose is skipped"
+        );
+        assert!(
+            import
+                .warnings
+                .iter()
+                .any(|w| w.contains("summary-only") && w.contains("include-app-compose")),
+            "{:?}",
+            import.warnings
+        );
+    }
+
+    #[test]
     fn a_dataset_becomes_a_resource_that_adopts_by_external_name() {
         let dir = export();
         write(
@@ -597,9 +850,9 @@ mod tests {
         );
         write(
             dir.path(),
-            "users/steve.yaml",
+            "users/alice.yaml",
             json!({
-                "id": 3, "uid": 1000, "username": "steve", "full_name": "Steve", "group": {"id": 1001, "bsdgrp_gid": 1001},
+                "id": 3, "uid": 1000, "username": "alice", "full_name": "Alice Example", "group": {"id": 1001, "bsdgrp_gid": 1001},
                 "groups": [1001], "shell": "/usr/bin/zsh", "builtin": false
             }),
         );
@@ -610,7 +863,7 @@ mod tests {
             json!({"name": "tank-media"})
         );
         assert!(task["spec"]["forProvider"].get("dataset").is_none());
-        let user = one(&import, "users", "steve");
+        let user = one(&import, "users", "alice");
         let fp = &user["spec"]["forProvider"];
         assert_eq!(fp["groupRef"], json!({"name": "media"}), "{fp}");
         assert_eq!(fp["groupRefs"], json!([{"name": "media"}]), "{fp}");
@@ -700,7 +953,7 @@ mod tests {
             json!({"id": 1, "destination": "10.0.0.0/8", "gateway": "192.0.2.1", "description": ""}),
         );
         let options = Options {
-            management_policies: vec!["*".into()],
+            management_policies: vec![ManagementPolicy::All],
             ..Options::default()
         };
         let import = import(dir.path(), &options).unwrap();

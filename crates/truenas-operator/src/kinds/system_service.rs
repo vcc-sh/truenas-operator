@@ -138,6 +138,16 @@ impl External for SystemService {
         }
     }
 
+    /// `running` is the entry's `state`; `service` and `enable` are the entry's own.
+    fn import_body(entry: &Value) -> Option<Result<Value, String>> {
+        let service = entry["service"].as_str()?;
+        Some(Ok(json!({
+            "service": service,
+            "enable": entry["enable"].as_bool().unwrap_or(false),
+            "running": is_running(entry),
+        })))
+    }
+
     async fn create(
         _: &ExternalContext,
         _: Value,
