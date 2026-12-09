@@ -67,25 +67,33 @@ impl Set {
             .find(|m| m.kind == kind && m.namespace == namespace && m.name == name)
     }
 
-    /// Every `spec.providerConfigRef.name` in the set.
+    /// The ProviderConfig of every resource of the set, as [`provider_key`] writes it.
     pub fn provider_configs(&self) -> BTreeSet<String> {
-        self.items
-            .iter()
-            .filter_map(provider_of)
-            .map(str::to_owned)
-            .collect()
+        self.items.iter().filter_map(provider_key).collect()
     }
 
-    /// Keep only the resources that reference the named provider.
-    pub fn retain_provider(&mut self, name: &str) {
-        self.items.retain(|m| provider_of(m) == Some(name));
+    /// Keep only the resources that reference the ProviderConfig `key` (as in
+    /// [`Set::provider_configs`]).
+    pub fn retain_provider(&mut self, key: &str) {
+        self.items
+            .retain(|m| provider_key(m).as_deref() == Some(key));
     }
 }
 
-fn provider_of(m: &Manifest) -> Option<&str> {
-    m.value
-        .pointer("/spec/providerConfigRef/name")
-        .and_then(Value::as_str)
+/// The ProviderConfig `m` references, as `namespace/name`: the reference names a
+/// ProviderConfig in the resource's own namespace. A bare `name` when `m` has no namespace;
+/// `None` when the name is not a string.
+pub fn provider_key(m: &Manifest) -> Option<String> {
+    // An absent reference is the CRD's default.
+    let name = match m.value.pointer("/spec/providerConfigRef/name") {
+        None => "default",
+        Some(name) => name.as_str()?,
+    };
+    Some(if m.namespace.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{}/{name}", m.namespace)
+    })
 }
 
 /// Load `(source name, YAML text)` pairs. `namespace` fills in `metadata.namespace` where absent.
@@ -377,5 +385,26 @@ mod tests {
         set.retain_provider("nas2");
         assert_eq!(set.items.len(), 1);
         assert_eq!(set.items[0].name, "b");
+    }
+
+    #[test]
+    fn provider_config_keys_carry_the_namespace() {
+        let text = format!(
+            "{}---\n{}",
+            dataset("a"),
+            dataset("b").replace("  name: b\n", "  name: b\n  namespace: two\n")
+        );
+        let mut set = load_stream(&text, "f.yaml", Some("one")).unwrap();
+        let keys: Vec<_> = set.provider_configs().into_iter().collect();
+        assert_eq!(keys, ["one/nas", "two/nas"]);
+        set.retain_provider("two/nas");
+        assert_eq!(set.items.len(), 1);
+        assert_eq!(set.items[0].name, "b");
+
+        let unset = dataset("c").replace("  providerConfigRef:\n    name: nas\n", "");
+        assert!(!unset.contains("providerConfigRef"), "{unset}");
+        let set = load_stream(&unset, "f.yaml", Some("one")).unwrap();
+        let keys: Vec<_> = set.provider_configs().into_iter().collect();
+        assert_eq!(keys, ["one/default"]);
     }
 }

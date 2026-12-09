@@ -477,6 +477,24 @@ async fn several_provider_configs_are_refused_without_the_flag() {
     let text = stdout(&out);
     assert_eq!(row(&text, "+ Dataset one"), "create");
     assert!(!text.contains("Dataset two"), "{text}");
+
+    // A name no resource uses is an error, not an empty plan.
+    let out = run(
+        &m,
+        &[
+            "diff",
+            dir.path().to_str().unwrap(),
+            "--provider-config",
+            "frist",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(
+        err.contains("frist") && err.contains("first") && err.contains("second"),
+        "{err}"
+    );
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -28,8 +28,9 @@ pub struct DiffArgs {
     /// Also report resources removed since this git ref (default: the remote's default branch).
     #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "REF")]
     pub base: Option<String>,
-    /// The ProviderConfig whose resources are planned; required when the input names several.
-    #[arg(long)]
+    /// The ProviderConfig whose resources are planned, `NAMESPACE/NAME` or a `NAME` used in one
+    /// namespace only; required when the input names several.
+    #[arg(long, value_name = "[NAMESPACE/]NAME")]
     pub provider_config: Option<String>,
     /// `metadata.namespace` for resources that have none.
     #[arg(long, short)]

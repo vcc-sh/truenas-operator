@@ -39,12 +39,34 @@ pub enum Error {
     Manifests(#[from] manifests::Error),
     #[error("references form a cycle: {}", .0.join(", "))]
     Cycle(Vec<String>),
-    #[error("ProviderConfigs in the input: {}", .0.iter().cloned().collect::<Vec<_>>().join(", "))]
+    #[error("ProviderConfigs in the input: {}", list(.0))]
     Providers(BTreeSet<String>),
+    /// The chosen ProviderConfig is none of the input's, or a bare name in several namespaces.
+    #[error(
+        "{}; the input names: {}",
+        if *ambiguous {
+            format!("ProviderConfig {given} is in several namespaces, pass namespace/name")
+        } else {
+            format!("no resource names ProviderConfig {given}")
+        },
+        list(found)
+    )]
+    ProviderChoice {
+        given: String,
+        ambiguous: bool,
+        found: BTreeSet<String>,
+    },
     #[error(transparent)]
     Operator(#[from] crate::Error),
     #[error("serialization: {0}")]
     Serde(#[from] serde_json::Error),
+}
+
+fn list(keys: &BTreeSet<String>) -> String {
+    if keys.is_empty() {
+        return "none".to_owned();
+    }
+    keys.iter().cloned().collect::<Vec<_>>().join(", ")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -485,7 +507,8 @@ impl refs::Resolver for ManifestResolver {
 /// How [`plan`] runs.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The ProviderConfig whose resources are planned; required when the input names several.
+    /// The ProviderConfig whose resources are planned, `namespace/name` or a bare name that is
+    /// in one namespace only; required when the input names several.
     pub provider_config: Option<String>,
     /// Box lookups in flight at once within one dependency level.
     pub concurrency: usize,
@@ -532,7 +555,8 @@ pub async fn plan(
 }
 
 /// The resources of the chosen ProviderConfig. Without a choice the input (base included: its
-/// removals are planned against the same box) must name one ProviderConfig at most.
+/// removals are planned against the same box) must name one ProviderConfig at most. A choice
+/// is `namespace/name`, or a bare name that matches one ProviderConfig of the input.
 fn select_provider(
     current: &Set,
     base: Option<&Set>,
@@ -544,22 +568,34 @@ fn select_provider(
     let mut base = base.map(|b| Set {
         items: b.items.clone(),
     });
-    match &options.provider_config {
-        Some(name) => {
-            current.retain_provider(name);
-            if let Some(base) = &mut base {
-                base.retain_provider(name);
-            }
+    let mut found = current.provider_configs();
+    if let Some(base) = &base {
+        found.extend(base.provider_configs());
+    }
+    let Some(given) = &options.provider_config else {
+        if found.len() > 1 {
+            return Err(Error::Providers(found));
         }
-        None => {
-            let mut names = current.provider_configs();
-            if let Some(base) = &base {
-                names.extend(base.provider_configs());
-            }
-            if names.len() > 1 {
-                return Err(Error::Providers(names));
-            }
-        }
+        return Ok((current, base));
+    };
+    let matches: Vec<&String> = found
+        .iter()
+        .filter(|key| {
+            *key == given
+                || (!given.contains('/')
+                    && key.split_once('/').is_some_and(|(_, name)| name == given))
+        })
+        .collect();
+    let [key] = matches[..] else {
+        return Err(Error::ProviderChoice {
+            given: given.clone(),
+            ambiguous: matches.len() > 1,
+            found,
+        });
+    };
+    current.retain_provider(key);
+    if let Some(base) = &mut base {
+        base.retain_provider(key);
     }
     Ok((current, base))
 }
@@ -1465,7 +1501,11 @@ mod plan_tests {
         empty_box(&m);
         let mut media = box_dataset("tank/media");
         media["comments"] = json!("films");
-        table(&m, "pool.dataset.query", json!([media]));
+        table(
+            &m,
+            "pool.dataset.query",
+            json!([media, box_dataset("tank/films")]),
+        );
         m.on("ssh.config", |_| {
             Reply::ok(json!({"id": 1, "tcpport": 22, "passwordauth": false}))
         });
@@ -1474,11 +1514,10 @@ mod plan_tests {
             dataset("media", "    name: tank/media\n    compression: ZSTD\n", ""),
             dataset("backups", "    name: tank/backups\n", ""),
             dataset(
-                "media",
-                "    name: tank/media\n    compression: ZSTD\n",
+                "films",
+                "    name: tank/films\n    compression: ZSTD\n",
                 "  managementPolicies: [Observe]\n",
-            )
-            .replace("  name: media\n", "  name: media\n  namespace: other\n"),
+            ),
         ]
         .concat();
         let plan = plan_text(&m, &text, None, Options::default()).await;
@@ -1492,8 +1531,8 @@ mod plan_tests {
             order,
             [
                 ("ns", "backups"),
+                ("ns", "films"),
                 ("ns", "media"),
-                ("other", "media"),
                 ("ns", "ssh")
             ]
         );
@@ -1508,7 +1547,7 @@ mod plan_tests {
         assert_eq!(update.message, "update: /compression");
         assert!(update.values.is_empty(), "values only with verbose");
 
-        let drift = row(&plan, "other", "media");
+        let drift = row(&plan, "ns", "films");
         assert_eq!(drift.action, Action::Drift);
         assert_eq!(drift.fields, ["/compression"]);
         assert_eq!(
@@ -1779,15 +1818,68 @@ mod plan_tests {
         else {
             panic!("expected Providers");
         };
-        assert_eq!(names, BTreeSet::from(["a".to_owned(), "b".to_owned()]));
+        assert_eq!(
+            names,
+            BTreeSet::from(["ns/a".to_owned(), "ns/b".to_owned()])
+        );
 
-        let opts = Options {
-            provider_config: Some("a".into()),
+        for choice in ["a", "ns/a"] {
+            let opts = Options {
+                provider_config: Some(choice.into()),
+                ..Options::default()
+            };
+            let plan = plan_text(&m, &text, None, opts).await;
+            let names: Vec<&str> = plan.rows.iter().map(|r| r.name.as_str()).collect();
+            assert_eq!(names, ["one"], "{choice}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn provider_configs_are_told_apart_by_namespace() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        let text = [
+            dataset("one", "    name: tank/one\n", ""),
+            dataset("two", "    name: tank/two\n", "")
+                .replace("  name: two\n", "  name: two\n  namespace: other\n"),
+        ]
+        .concat();
+        let found = BTreeSet::from(["ns/nas".to_owned(), "other/nas".to_owned()]);
+        let Err(Error::Providers(names)) = try_plan(&m, &text, None, Options::default()).await
+        else {
+            panic!("expected Providers");
+        };
+        assert_eq!(names, found);
+
+        let choose = |choice: &str| Options {
+            provider_config: Some(choice.into()),
             ..Options::default()
         };
-        let plan = plan_text(&m, &text, None, opts).await;
+        let plan = plan_text(&m, &text, None, choose("other/nas")).await;
         let names: Vec<&str> = plan.rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["one"]);
+        assert_eq!(names, ["two"]);
+
+        for (choice, ambiguous) in [("nas", true), ("nsa", false), ("ns/nsa", false)] {
+            let result = try_plan(&m, &text, None, choose(choice)).await;
+            let Err(e @ Error::ProviderChoice { .. }) = result else {
+                panic!("{choice}: expected ProviderChoice, got {result:?}");
+            };
+            let Error::ProviderChoice {
+                given,
+                ambiguous: a,
+                found: f,
+            } = &e
+            else {
+                unreachable!()
+            };
+            assert_eq!((given.as_str(), *a, f), (choice, ambiguous, &found));
+            let message = e.to_string();
+            assert!(
+                message.contains("ns/nas") && message.contains("other/nas"),
+                "{message}"
+            );
+        }
+        no_writes(&m);
     }
 
     #[tokio::test(flavor = "multi_thread")]
