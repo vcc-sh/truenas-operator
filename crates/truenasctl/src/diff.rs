@@ -80,6 +80,9 @@ pub fn prepare(args: &DiffArgs) -> Result<Prepared> {
     if stdin && args.base.is_some() {
         anyhow::bail!("--base needs a directory in a git repository, not stdin");
     }
+    if !stdin && args.dir.is_file() {
+        anyhow::bail!("DIR is a file; pass the directory, or - for stdin");
+    }
     let current = if stdin {
         let mut text = String::new();
         std::io::stdin()

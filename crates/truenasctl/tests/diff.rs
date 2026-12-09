@@ -763,6 +763,27 @@ async fn a_kind_without_match_fields_needs_the_annotation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_for_dir_is_a_usage_error() {
+    let m = MockBox::start().await;
+    stocked_box(&m);
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "ssh.yaml", &ssh());
+    let file = dir.path().join("ssh.yaml");
+
+    let out = run(&m, &["diff", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert_eq!(
+        err.lines()
+            .filter(|l| l.starts_with("truenasctl:"))
+            .collect::<Vec<_>>(),
+        ["truenasctl: DIR is a file; pass the directory, or - for stdin"],
+        "{err}"
+    );
+    refused_before_connecting(&m);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_bad_document_stops_before_connecting() {
     let m = MockBox::start().await;
     stocked_box(&m);
