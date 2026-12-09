@@ -70,6 +70,10 @@ pub struct Removal {
     pub cleanup: CleanupKind,
     pub data_bearing: bool,
     pub delete_options: Option<Value>,
+    /// The kind has no delete method, so the box always keeps the object; not part of the
+    /// output.
+    #[serde(skip)]
+    pub no_delete_method: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -307,12 +311,29 @@ pub fn removal_for(m: &Manifest, observed: Option<&Value>) -> Result<Removal, Er
 }
 
 fn removal_of<K: Managed + Kind>(m: &Manifest, observed: Option<&Value>) -> Result<Removal, Error> {
+    if observed.is_none() {
+        return Ok(gone::<K>());
+    }
     let obj: K = serde_json::from_value(m.value.clone())?;
+    removal_decision(&obj)
+}
+
+/// The removal of an object the box no longer has.
+fn gone<K: Kind>() -> Removal {
+    Removal {
+        cleanup: CleanupKind::Gone,
+        data_bearing: K::DATA_BEARING,
+        delete_options: None,
+        no_delete_method: K::METHODS.delete.is_none(),
+    }
+}
+
+/// What cleanup does with `obj`'s box object, which exists.
+fn removal_decision<K: Managed + Kind>(obj: &K) -> Result<Removal, Error> {
     let data_bearing = K::DATA_BEARING;
+    let no_delete_method = K::METHODS.delete.is_none();
     let options = obj.delete_options().map(serde_json::to_value).transpose()?;
-    let (cleanup, delete_options) = if observed.is_none() {
-        (CleanupKind::Gone, None)
-    } else if K::METHODS.delete.is_none() {
+    let (cleanup, delete_options) = if no_delete_method {
         (CleanupKind::Orphan, None)
     } else {
         match cleanup_decision(
@@ -331,14 +352,15 @@ fn removal_of<K: Managed + Kind>(m: &Manifest, observed: Option<&Value>) -> Resu
         cleanup,
         data_bearing,
         delete_options,
+        no_delete_method,
     })
 }
 
 /// The row message for a removal (the CLI prefixes `removed: `).
-pub fn removal_message(external: &str, r: &Removal, no_delete_method: bool) -> String {
+pub fn removal_message(external: &str, r: &Removal) -> String {
     match r.cleanup {
         CleanupKind::Gone => "nothing on the box".to_owned(),
-        CleanupKind::Orphan if no_delete_method => {
+        CleanupKind::Orphan if r.no_delete_method => {
             format!("box keeps {external}: the kind cannot be deleted")
         }
         CleanupKind::Orphan => format!("orphan, box keeps {external}"),
@@ -531,7 +553,7 @@ mod tests {
         assert!(r.data_bearing);
         assert_eq!(r.delete_options.as_ref().unwrap()["recursive"], json!(true));
         assert_eq!(
-            removal_message("tank/a", &r, false),
+            removal_message("tank/a", &r),
             "destroy tank/a on the box, recursive, data-bearing"
         );
 
@@ -539,17 +561,14 @@ mod tests {
         let r = removal_for(&refused, Some(&on_box)).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Refused);
         assert_eq!(
-            removal_message("tank/a", &r, false),
+            removal_message("tank/a", &r),
             "refused: deleteOptions required; nothing destroyed, the resource would stick"
         );
 
         let orphan = one(dataset("a", None, "  deletionPolicy: Orphan\n"));
         let r = removal_for(&orphan, Some(&on_box)).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Orphan);
-        assert_eq!(
-            removal_message("tank/a", &r, false),
-            "orphan, box keeps tank/a"
-        );
+        assert_eq!(removal_message("tank/a", &r), "orphan, box keeps tank/a");
 
         let observe = one(dataset(
             "a",
@@ -565,16 +584,30 @@ mod tests {
         );
         let r = removal_for(&service, Some(&json!({"service": "ssh"}))).unwrap();
         assert_eq!(r.cleanup, CleanupKind::Orphan);
+        assert!(r.no_delete_method);
         assert_eq!(
-            removal_message("ssh", &r, true),
+            removal_message("ssh", &r),
             "box keeps ssh: the kind cannot be deleted"
+        );
+        assert!(
+            !removal_for(&destroy, Some(&on_box))
+                .unwrap()
+                .no_delete_method
         );
 
         for m in [&destroy, &service] {
             let r = removal_for(m, None).unwrap();
             assert_eq!(r.cleanup, CleanupKind::Gone);
-            assert_eq!(removal_message("x", &r, false), "nothing on the box");
+            assert_eq!(removal_message("x", &r), "nothing on the box");
         }
+    }
+
+    #[test]
+    fn a_gone_removal_does_not_read_the_manifest() {
+        let mut bad = one(dataset("a", None, ""));
+        bad.value["spec"]["deletionPolicy"] = json!("Sometimes");
+        assert_eq!(removal_for(&bad, None).unwrap().cleanup, CleanupKind::Gone);
+        assert!(removal_for(&bad, Some(&json!({"name": "tank/a"}))).is_err());
     }
 
     #[tokio::test]
