@@ -82,6 +82,14 @@ fn main() {
         ));
     }
     out.push_str("        }\n    }\n\n");
+    out.push_str("    /// The API service of the referenced kind (`Kind::SERVICE`).\n");
+    out.push_str("    pub const fn service(self) -> &'static str {\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!(
+            "            Self::{r} => <{r} as Kind>::SERVICE,\n"
+        ));
+    }
+    out.push_str("        }\n    }\n\n");
     out.push_str(
         "    /// The external name of the referenced resource, if it exists and has one.\n",
     );

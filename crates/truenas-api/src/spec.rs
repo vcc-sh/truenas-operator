@@ -4,7 +4,7 @@
 use std::{collections::HashMap, fmt, sync::OnceLock};
 
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 include!(concat!(env!("OUT_DIR"), "/spec.rs"));
 
@@ -159,8 +159,50 @@ impl MethodSpec<'_> {
             }]
         })?;
         let instance = Value::Object(instance);
+        Self::errors_of(&validator, &instance)
+    }
+
+    /// Check one named parameter alone against its schema: the body of an update whose id is
+    /// not the caller's to supply, for instance. Error paths start at the parameter.
+    ///
+    /// # Errors
+    /// Every schema violation found; a parameter the method does not have is one.
+    pub fn validate_param(&self, name: &str, value: &Value) -> Result<(), Vec<ValidationError>> {
+        let Some(schema) = self.accepts["properties"].get(name) else {
+            return Err(vec![ValidationError {
+                path: String::new(),
+                message: format!(
+                    "{} has no parameter {name} (it takes {})",
+                    self.name,
+                    self.param_names().join(", ")
+                ),
+            }]);
+        };
+        // The parameter's schema, with the method's `$defs` beside it so its references resolve.
+        let mut root = json!({
+            "type": "object",
+            "properties": { name: schema },
+            "required": [name],
+        });
+        if let Some(defs) = self.accepts.get("$defs") {
+            root["$defs"] = defs.clone();
+        }
+        let validator = jsonschema::validator_for(&root).map_err(|e| {
+            vec![ValidationError {
+                path: String::new(),
+                message: format!("the dump's schema for {} does not compile: {e}", self.name),
+            }]
+        })?;
+        let instance = json!({ name: value });
+        Self::errors_of(&validator, &instance)
+    }
+
+    fn errors_of(
+        validator: &jsonschema::Validator,
+        instance: &Value,
+    ) -> Result<(), Vec<ValidationError>> {
         let errors: Vec<ValidationError> = validator
-            .iter_errors(&instance)
+            .iter_errors(instance)
             .map(|e| ValidationError {
                 path: e.instance_path().to_string(),
                 message: e.to_string(),

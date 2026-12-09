@@ -82,3 +82,21 @@ fn validate_maps_positional_params_onto_properties_in_order() {
         "{errs:?}"
     );
 }
+
+#[test]
+fn one_parameter_is_checked_on_its_own() {
+    // An update's body is checked without the id the caller would put first.
+    let spec = Spec::vendored().unwrap();
+    let m = spec.method("pool.dataset.update").unwrap();
+    assert_eq!(m.param_names(), ["id", "data"]);
+    m.validate_param("data", &json!({ "comments": "x" }))
+        .unwrap();
+    let errs = m
+        .validate_param("data", &json!({ "comments": 5 }))
+        .unwrap_err();
+    assert!(errs.iter().any(|e| e.path == "/data/comments"), "{errs:?}");
+    assert!(
+        m.validate_param("nope", &json!({})).is_err(),
+        "an unknown parameter is an error"
+    );
+}

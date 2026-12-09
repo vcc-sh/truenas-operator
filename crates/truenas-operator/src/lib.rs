@@ -27,6 +27,8 @@ pub mod kind;
 pub mod kinds;
 // After `kinds`: `export` uses the generated `for_each_kind!`, which is textually scoped.
 pub mod export;
+#[cfg(feature = "import")]
+pub mod import;
 pub mod logging;
 pub mod metrics;
 pub mod provider;
