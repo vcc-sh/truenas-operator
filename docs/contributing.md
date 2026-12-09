@@ -23,10 +23,11 @@ mkdocs serve                       # or: mkdocs build --strict
 creates, updates and deletes objects named `tnop-<kind>-<pid>` on the pool `TRUENAS_SMOKE_POOL`
 names and cleans up after itself; point it only at a box you can afford to mess up. The
 variables are those of [truenasctl](truenasctl.md#connecting) plus `TRUENAS_SMOKE_POOL`; the
-key file is the sensible way to pass the key.
+key file is the sensible way to pass the key, and the URL must be `https://` (the box revokes
+a key used over plain HTTP).
 
 ```sh
-export TRUENAS_URL=http://192.0.2.10 TRUENAS_USER=truenas_admin
+export TRUENAS_URL=https://192.0.2.10 TRUENAS_INSECURE=true TRUENAS_USER=truenas_admin
 export TRUENAS_API_KEY_FILE=/path/to/key TRUENAS_SMOKE_POOL=scratch
 cargo test -p truenas-operator --features import --test live -- --test-threads=2
 ```
