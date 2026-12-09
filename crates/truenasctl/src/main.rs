@@ -10,6 +10,9 @@ use tracing_subscriber::EnvFilter;
 mod call;
 mod cli;
 mod export;
+// Task 6 wires `diff --base` to this; remove the allow then.
+#[allow(dead_code)]
+mod git;
 mod import;
 mod info;
 mod jobs;
