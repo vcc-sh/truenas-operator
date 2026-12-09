@@ -206,17 +206,19 @@ pub fn render_text(plan: &Plan, verbose: bool, many_namespaces: bool) -> String 
     let _ = writeln!(
         out,
         "Plan: {} to create, {} to update, {} drift not corrected, {} missing, {} waiting, \
-         {} paused, {} removed ({} destroy, {} refused), {} in sync",
+         {} undecidable, {} paused, {} removed ({} destroy, {} refused), {} in sync, {} failed",
         s.create,
         s.update,
         s.drift,
         s.missing,
         s.waiting,
+        s.undecidable,
         s.paused,
         s.removed,
         s.destroy,
         s.refused,
-        s.in_sync
+        s.in_sync,
+        s.errors
     );
     out
 }
@@ -347,7 +349,7 @@ mod tests {
 - Dataset tank/old         removed: destroy tank/old on the box, recursive, data-bearing
 - Dataset tank/photos      removed: refused: deleteOptions required; nothing destroyed, the resource would stick
 
-Plan: 1 to create, 1 to update, 1 drift not corrected, 1 missing, 1 waiting, 1 paused, 4 removed (2 destroy, 1 refused), 12 in sync
+Plan: 1 to create, 1 to update, 1 drift not corrected, 1 missing, 1 waiting, 0 undecidable, 1 paused, 4 removed (2 destroy, 1 refused), 12 in sync, 0 failed
 ";
         assert_eq!(render_text(&sample(), false, false), expected);
     }
@@ -364,7 +366,7 @@ Plan: 1 to create, 1 to update, 1 drift not corrected, 1 missing, 1 waiting, 1 p
 + Dataset ns/media     create
 = Dataset other/media  in sync
 
-Plan: 1 to create, 0 to update, 0 drift not corrected, 0 missing, 0 waiting, 0 paused, 0 removed (0 destroy, 0 refused), 1 in sync
+Plan: 1 to create, 0 to update, 0 drift not corrected, 0 missing, 0 waiting, 0 undecidable, 0 paused, 0 removed (0 destroy, 0 refused), 1 in sync, 0 failed
 ";
         assert_eq!(render_text(&plan, false, true), expected);
 

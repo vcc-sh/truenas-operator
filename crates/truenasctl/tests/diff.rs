@@ -286,7 +286,7 @@ async fn rows_of_every_kind_and_the_summary() {
     assert!(
         text.ends_with(
             "\nPlan: 1 to create, 1 to update, 1 drift not corrected, 1 missing, 1 waiting, \
-             1 paused, 0 removed (0 destroy, 0 refused), 2 in sync\n"
+             0 undecidable, 1 paused, 0 removed (0 destroy, 0 refused), 2 in sync, 0 failed\n"
         ),
         "{text}"
     );
@@ -669,7 +669,7 @@ async fn base_reports_removals() {
     assert!(
         text.ends_with(
             "\nPlan: 1 to create, 0 to update, 0 drift not corrected, 0 missing, 0 waiting, \
-             0 paused, 3 removed (1 destroy, 0 refused), 1 in sync\n"
+             0 undecidable, 0 paused, 3 removed (1 destroy, 0 refused), 1 in sync, 0 failed\n"
         ),
         "{text}"
     );
@@ -731,6 +731,7 @@ async fn role_errors_exit_four() {
         assert!(text.contains("! SshSettings ssh"), "{text}");
         assert!(text.contains("! Dataset backups"), "{text}");
         assert!(text.contains("? SnapshotTask hourly"), "{text}");
+        assert!(text.ends_with("0 in sync, 2 failed\n"), "{extra:?}: {text}");
     }
     no_writes(&m);
 }

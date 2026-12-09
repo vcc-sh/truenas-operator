@@ -95,6 +95,8 @@ pub enum CleanupKind {
     Orphan,
     Destroy,
     Refused,
+    /// Paused: the operator returns before cleanup, so the resource sticks on its finalizer.
+    Stuck,
     Gone,
 }
 
@@ -167,8 +169,10 @@ pub struct Summary {
     pub paused: usize,
     pub removed: usize,
     pub destroy: usize,
+    /// Removals that would stick on their finalizer: refused, or paused.
     pub refused: usize,
     pub in_sync: usize,
+    /// [`Action::Error`] rows; `failed` in the text summary.
     pub errors: usize,
 }
 
@@ -197,7 +201,7 @@ impl Plan {
                     s.removed += 1;
                     match r.removal.as_ref().map(|r| r.cleanup) {
                         Some(CleanupKind::Destroy) => s.destroy += 1,
-                        Some(CleanupKind::Refused) => s.refused += 1,
+                        Some(CleanupKind::Refused | CleanupKind::Stuck) => s.refused += 1,
                         _ => {}
                     }
                 }
@@ -337,7 +341,8 @@ pub fn is_paused(m: &Manifest) -> bool {
     annotated || empty
 }
 
-/// What the operator would do on the box if `m` were deleted from the cluster.
+/// What the operator would do on the box if `m` were deleted from the cluster. A paused `m`
+/// is stuck whatever the box holds.
 pub fn removal_for(m: &Manifest, observed: Option<&Value>) -> Result<Removal, Error> {
     macro_rules! dispatch {
         ($k:ident) => {
@@ -357,6 +362,9 @@ pub fn removal_for(m: &Manifest, observed: Option<&Value>) -> Result<Removal, Er
 }
 
 fn removal_of<K: Managed + Kind>(m: &Manifest, observed: Option<&Value>) -> Result<Removal, Error> {
+    if is_paused(m) {
+        return Ok(stuck::<K>());
+    }
     if observed.is_none() {
         return Ok(gone::<K>());
     }
@@ -372,6 +380,14 @@ fn gone<K: Kind>() -> Removal {
         delete_options: None,
         no_delete_method: K::METHODS.delete.is_none(),
         unverified: false,
+    }
+}
+
+/// The removal of a paused resource: cleanup never runs.
+fn stuck<K: Kind>() -> Removal {
+    Removal {
+        cleanup: CleanupKind::Stuck,
+        ..gone::<K>()
     }
 }
 
@@ -419,6 +435,9 @@ pub fn removal_message(external: &str, r: &Removal) -> String {
 fn cleanup_message(external: &str, r: &Removal) -> String {
     match r.cleanup {
         CleanupKind::Gone => "nothing on the box".to_owned(),
+        CleanupKind::Stuck => {
+            "paused: cleanup would not run; the resource would stick, nothing destroyed".to_owned()
+        }
         CleanupKind::Orphan if r.no_delete_method => {
             format!("box keeps {external}: the kind cannot be deleted")
         }
@@ -917,6 +936,22 @@ async fn removed_row_for<K: External>(
         Ok(obj) => obj,
         Err(e) => return Ok(failed(error_row(m, &crate::Error::Serde(e), false))),
     };
+    // The operator returns before cleanup for a paused resource: the box is not asked.
+    if is_paused(m) {
+        let removal = stuck::<K>();
+        let mut row = new_row(m, Action::Removed, removal_message(&m.name, &removal));
+        row.removal = Some(removal);
+        let resolution = obj
+            .annotations()
+            .get(annotations::EXTERNAL_NAME)
+            .cloned()
+            .or_else(singleton_name::<K>)
+            .map_or(Resolution::Blocked, Resolution::Known);
+        return Ok(Planned {
+            row,
+            resolution: Some(resolution),
+        });
+    }
     let desired = match desired_of(&obj, resolver).await {
         Ok(desired) => desired.desired,
         Err(crate::Error::UnresolvedRef { kind, name }) => {
@@ -1273,6 +1308,16 @@ mod tests {
                 .unwrap()
                 .no_delete_method
         );
+
+        let paused = one(dataset(
+            "a",
+            None,
+            "  deletionPolicy: Delete\n  managementPolicies: []\n",
+        ));
+        for observed in [Some(&on_box), None] {
+            let r = removal_for(&paused, observed).unwrap();
+            assert_eq!(r.cleanup, CleanupKind::Stuck);
+        }
 
         for m in [&destroy, &service] {
             let r = removal_for(m, None).unwrap();
@@ -2030,6 +2075,48 @@ mod plan_tests {
         assert_eq!(plan.summary.removed, 5);
         assert_eq!(plan.summary.destroy, 2);
         assert_eq!(plan.summary.refused, 1);
+        no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_removal_is_stuck() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(&m, "pool.dataset.query", json!([box_dataset("tank/old")]));
+        let base = [
+            dataset(
+                "old",
+                "    name: tank/old\n",
+                "  deletionPolicy: Delete\n  deleteOptions:\n    recursive: true\n",
+            )
+            .replace(
+                "metadata:\n",
+                "metadata:\n  annotations:\n    truenas.vcc.sh/paused: \"true\"\n",
+            ),
+            dataset(
+                "idle",
+                "    name: tank/idle\n",
+                "  deletionPolicy: Orphan\n  managementPolicies: []\n",
+            ),
+        ]
+        .concat();
+        let plan = plan_text(&m, "", Some(&base), Options::default()).await;
+
+        for name in ["old", "idle"] {
+            let r = row(&plan, "ns", name);
+            assert_eq!(r.action, Action::Removed, "{r:?}");
+            assert_eq!(r.removal.as_ref().unwrap().cleanup, CleanupKind::Stuck);
+            assert_eq!(
+                r.message,
+                "paused: cleanup would not run; the resource would stick, nothing destroyed"
+            );
+        }
+        assert_eq!(plan.summary.refused, 2);
+        assert_eq!(plan.summary.destroy, 0);
+        assert!(plan.has_work());
+        let json = serde_json::to_value(&plan).unwrap();
+        assert_eq!(json["rows"][0]["removal"]["cleanup"], "stuck");
+        assert!(m.received_for("pool.dataset.query").is_empty());
         no_writes(&m);
     }
 
