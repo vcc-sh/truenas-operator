@@ -17,7 +17,7 @@ are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
 IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS with no
 driver, a registry with no credentials, TrueNAS Connect). An existing box is adopted with
 `truenasctl export` and `truenasctl import`, which write resources that observe before they
-manage. [`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
+manage, and `truenasctl diff` shows what the operator would do with a directory of resources (and, against a git ref, what the removals would destroy) before the pull request. [`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
 
 **Documentation: <https://vcc-sh.github.io/truenas-operator/>**: getting started, architecture,
 examples, secrets, operating, the CRD reference and JSON schemas for editors.
@@ -43,7 +43,7 @@ iXsystems, Inc.
 | Path | What |
 |---|---|
 | `crates/truenas-api` | Generated types and operations over a hand-written JSON-RPC transport |
-| `crates/truenasctl` | The CLI: `info`, `call` with offline parameter checks and job waiting, `jobs` |
+| `crates/truenasctl` | The CLI: `info`, `call` with offline parameter checks and job waiting, `jobs`, `export`/`import`, and `diff`, the operator's next step for every resource before the PR |
 | `crates/truenas-mock` | A mock box for the tests (not published) |
 | `crates/truenas-operator` | The operator: generated kinds from `kinds.toml`, the reconciler, `crds` and `run` |
 | `charts/truenas-operator` | The Helm chart: CRDs, Deployment, RBAC, optional ServiceMonitor |

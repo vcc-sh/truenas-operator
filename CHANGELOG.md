@@ -7,6 +7,18 @@ one version.
 
 ## [Unreleased]
 
+### Added
+
+- `truenasctl diff DIR [--base[=REF]]`: the operator's next step for every resource in a directory
+  (or `-` for a YAML stream), read from the box without writing to it, so the plan is known before
+  the pull request. `--base` also reads the resources at a git ref through gitoxide and reports
+  what the removals since then would do, including destroys and refusals. `--format text|json|yaml`,
+  `--verbose`, and `--exit-code` (exit 6 when there is something to do).
+
+### Changed
+
+- The minimum supported Rust version is 1.95 (gitoxide, used by `diff --base`).
+
 ## [0.1.0] - 2026-12-09
 
 The first release: the `truenas-api` crate generated from the TrueNAS 25.10 API document, its

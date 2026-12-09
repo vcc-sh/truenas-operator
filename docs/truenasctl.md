@@ -181,6 +181,63 @@ truenasctl export --out box && truenasctl import box --out manifests -n truenas-
 kubectl apply -f manifests/        # adopts everything, writes nothing
 ```
 
+## `diff DIR [--base[=REF]]`
+
+The plan before the pull request: what the operator would do on its next reconcile of every
+resource under `DIR`, read from the box without a cluster. It only reads (the roles are in
+[`docs/roles.md`](roles.md), and the key may be read-only) and never writes to the box.
+
+```
++ Dataset backups        create
+~ Dataset media          update: /compression
+. CronTask prune         paused; in sync
+? SnapshotTask hourly    waits on Dataset backups (created above)
+= User alice             in sync
+  · not compared: password (Secret)
+- Dataset scratch        removed: orphan, box keeps tank/scratch
+- Dataset old            removed: destroy tank/old on the box, recursive, data-bearing
+- Dataset photos         removed: refused: deleteOptions required; nothing destroyed, the resource would stick
+
+Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 1 paused, 3 removed (1 destroy, 1 refused), 2 in sync
+```
+
+Field names carry a leading slash (`update: /compression`, `drift at /compression; policy
+forbids update`): the same wording as the operator's `UpToDate` condition, so `kubectl get` and
+the plan agree. The other row marks are `!` (no matching box object, or an error) and `~ ...
+drift at ...; policy forbids update` (drift the policy will not correct).
+
+- Every `.yaml` and `.yml` file under `DIR` is parsed (directories starting with `.` are skipped). A file that is not valid YAML, such as an
+  un-rendered Helm template, is an error, not ignored: render first, or pipe `kustomize build`
+  or `helm template` output to `truenasctl diff -`. Documents that are not one of the operator's
+  kinds are ignored.
+- `-` reads a YAML stream from stdin; `--base` cannot be used with it.
+- `--namespace NS` fills `metadata.namespace` where a resource has none. Rows show the namespace
+  only when the input spans several.
+- `--provider-config NAME` picks the `ProviderConfig` to plan; it is required when the input
+  names several.
+- Secret-valued fields are never compared or printed; a resource that has any lists them as
+  `not compared`. `--verbose` adds the box value and the git value of each differing field, never a
+  secret.
+- A paused resource (`truenas.vcc.sh/paused`, or an empty `managementPolicies`) shows as
+  `paused`. If it is removed from git while paused, its cleanup never runs in the cluster (the
+  operator returns early and the resource sticks on its finalizer), so unpause it before
+  removing it.
+- `--format text|json|yaml` chooses the output (default `text`). The global `--output` flag is
+  not used by `diff`. Progress lines go to stderr with `RUST_LOG=info`.
+
+`--base` adds the resources that were in git at a ref and are not in `DIR` now, each with what
+removing it would do: nothing on the box (orphaned), a destroy, or a refusal because the kind
+needs `deleteOptions` and has none. The working tree is "now" and follows symlinks; the ref's
+side does not follow them. Without a value `--base` uses the remote's default branch. It takes
+a ref name or a full commit id, not `HEAD~3`.
+
+`--exit-code` exits 6 when the operator would do anything: any row that is neither in sync nor
+paused, removals included.
+
+```sh
+truenasctl diff truenas/nas1 --base --exit-code
+```
+
 ## Exit codes
 
 | Code | Meaning |
@@ -191,6 +248,7 @@ kubectl apply -f manifests/        # adopts everything, writes nothing
 | 3 | The job ended failed or aborted, vanished from the box, or did not finish |
 | 4 | The API key's roles do not allow the call |
 | 5 | The box is unreachable, closed the connection, dropped the client (key refused on reconnect), or does not serve API v25.10.5 |
+| 6 | `diff --exit-code`: the plan has something to do. Paused rows do not count; 4 (roles) wins over 6 |
 
 Every error is one line on stderr starting with `truenasctl:`; `--output` never changes
 stderr. Set `RUST_LOG=debug` for the client's own log (connection events, retries); the API key

@@ -10,7 +10,7 @@ A Rust workspace, pre-alpha, built in milestones:
 | Path | Crate / artefact | Notes |
 |---|---|---|
 | `crates/truenas-api` | Library | Hand-written JSON-RPC 2.0 transport (`client`, `error`, `job`, `metrics`; `spec` behind a feature) over `types` and one `op::<service>::<Method>` struct per API method, both **generated at build time** from `crates/truenas-api/specs/` (the middleware's API dump for the pinned version, vendored unmodified). `build.rs` adjusts the dump in memory. Never edit generated code; change `build.rs`. |
-| `crates/truenasctl` | Binary | `info`, `call`, `jobs`. Parameters are validated against the dump (`truenas_api::spec`) before a connection is opened. The API key is read from `TRUENAS_API_KEY` or a file, never a flag. Exit codes are documented in `docs/truenasctl.md`; keep them stable. |
+| `crates/truenasctl` | Binary | `info`, `call`, `jobs`, `export`, `import`, `diff`. Parameters are validated against the dump (`truenas_api::spec`) before a connection is opened. The API key is read from `TRUENAS_API_KEY` or a file, never a flag. Exit codes are documented in `docs/truenasctl.md`; keep them stable. |
 | `crates/truenas-mock` | Test support | A WebSocket server speaking the box's protocol with canned replies; every client behaviour is tested against it. Not published. |
 | `crates/truenas-operator` | Binary | The operator (`run`) and its CRDs (`crds`). `build.rs` reads `kinds.toml` and the dump and generates one custom resource per implemented kind (schema, `Kind` constants, `managed_kind!`); `external` talks to the box generically from those constants; `reconcile` is the one lifecycle every kind runs. `SystemService` is the one hand-written kind. Never edit generated code; change `build.rs` or the overlay. |
 | `crates/truenas-operator/kinds.toml` | Overlay | The hand-maintained description of the resource surface: one entry per kind, naming its API service, methods, identity, references, secrets and comparison rules. `scripts/coverage.py` validates it against the dump and generates `docs/coverage.md`; `scripts/roles.py` generates `docs/roles.md`. |
@@ -30,7 +30,7 @@ python3 -I scripts/roles.py crates/truenas-api/specs/v25.10.5.json crates/truena
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of them on every pull request. The import options are
-unstable, hence `+nightly` for `fmt` only; the code builds on stable 1.91 or later.
+unstable, hence `+nightly` for `fmt` only; the code builds on stable 1.95 or later.
 
 ## Rules that are not obvious from the code
 
