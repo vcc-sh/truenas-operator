@@ -189,9 +189,10 @@ A resource in `Observe` does not need its `…SecretRef` at all: leave it out an
 
 - A custom resource and `status.atProvider` never hold a secret value; the operator redacts box
   entries before storing them, write results included.
-- `truenasctl export` writes every entry through the same redaction, and the box does not
-  return secret values in the first place. `truenasctl import` writes a stub Secret with empty
-  values.
+- `truenasctl export` writes every entry through the same projection and redaction, and the
+  box does not return secret values in the first place; an `App`'s compose (whose environment
+  may hold secrets) is written only with `--include-app-compose`. `truenasctl import` writes a
+  stub Secret with empty values.
 - Logs and error messages never contain secret values. The in-memory copy is a guard that
   redacts on `Debug` and is zeroized when the reconcile finishes.
 - An `App`'s compose file may carry secrets in environment variables; `status.atProvider` for an
