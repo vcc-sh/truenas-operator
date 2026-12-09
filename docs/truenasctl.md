@@ -188,17 +188,17 @@ resource under `DIR`, read from the box without a cluster. It only reads (the ro
 [`docs/roles.md`](roles.md), and the key may be read-only) and never writes to the box.
 
 ```
-+ Dataset backups        create
-~ Dataset media          update: /compression
-. CronTask prune         paused; in sync
-? SnapshotTask hourly    waits on Dataset backups (created above)
-= User alice             in sync
++ Dataset backups      create
+~ Dataset media        update: /compression
+. CronTask prune       paused; in sync
+? SnapshotTask hourly  waits on Dataset backups (created above)
+= User alice           in sync
   · not compared: password (Secret)
-- Dataset scratch        removed: orphan, box keeps tank/scratch
-- Dataset old            removed: destroy tank/old on the box, recursive, data-bearing
-- Dataset photos         removed: refused: deleteOptions required; nothing destroyed, the resource would stick
+- Dataset scratch      removed: orphan, box keeps tank/scratch
+- Dataset old          removed: destroy tank/old on the box, recursive, data-bearing
+- Dataset photos       removed: refused: deleteOptions required; nothing destroyed, the resource would stick
 
-Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 1 paused, 3 removed (1 destroy, 1 refused), 2 in sync
+Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 1 paused, 3 removed (1 destroy, 1 refused), 1 in sync
 ```
 
 Field names carry a leading slash (`update: /compression`, `drift at /compression; policy
@@ -206,10 +206,10 @@ forbids update`): the same wording as the operator's `UpToDate` condition, so `k
 the plan agree. The other row marks are `!` (no matching box object, or an error) and `~ ...
 drift at ...; policy forbids update` (drift the policy will not correct).
 
-- Every `.yaml` and `.yml` file under `DIR` is parsed (directories starting with `.` are skipped). A file that is not valid YAML, such as an
-  un-rendered Helm template, is an error, not ignored: render first, or pipe `kustomize build`
-  or `helm template` output to `truenasctl diff -`. Documents that are not one of the operator's
-  kinds are ignored.
+- Every `.yaml` and `.yml` file under `DIR` is parsed (directories starting with `.` are
+  skipped). A file that is not valid YAML, such as an un-rendered Helm template, is an error,
+  not ignored: render first, or pipe `kustomize build` or `helm template` output to
+  `truenasctl diff -`. Documents that are not one of the operator's kinds are ignored.
 - `-` reads a YAML stream from stdin; `--base` cannot be used with it.
 - `--namespace NS` fills `metadata.namespace` where a resource has none. Rows show the namespace
   only when the input spans several.
@@ -228,8 +228,8 @@ drift at ...; policy forbids update` (drift the policy will not correct).
 `--base` adds the resources that were in git at a ref and are not in `DIR` now, each with what
 removing it would do: nothing on the box (orphaned), a destroy, or a refusal because the kind
 needs `deleteOptions` and has none. The working tree is "now" and follows symlinks; the ref's
-side does not follow them. Without a value `--base` uses the remote's default branch. It takes
-a ref name or a full commit id, not `HEAD~3`.
+side does not follow them. Without a value `--base` tries `origin/HEAD`, then `origin/main`,
+`origin/master`, `main` and `master`. It takes a ref name or a full commit id, not `HEAD~3`.
 
 `--exit-code` exits 6 when the operator would do anything: any row that is neither in sync nor
 paused, removals included.

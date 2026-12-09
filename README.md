@@ -17,7 +17,9 @@ are the CLI's job, so a cron job or an agent outside TrueNAS can trigger them.
 IPMI, directory services, Kerberos keytabs, VMware snapshots, cloud backup, disks, UPS with no
 driver, a registry with no credentials, TrueNAS Connect). An existing box is adopted with
 `truenasctl export` and `truenasctl import`, which write resources that observe before they
-manage, and `truenasctl diff` shows what the operator would do with a directory of resources (and, against a git ref, what the removals would destroy) before the pull request. [`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
+manage, and `truenasctl diff` shows what the operator would do with a directory of resources (and,
+against a git ref, what the removals would destroy) before the pull request.
+[`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
 
 **Documentation: <https://vcc-sh.github.io/truenas-operator/>**: getting started, architecture,
 examples, secrets, operating, the CRD reference and JSON schemas for editors.
