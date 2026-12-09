@@ -30,6 +30,8 @@ pub mod export;
 #[cfg(feature = "import")]
 pub mod import;
 pub mod logging;
+#[cfg(feature = "diff")]
+pub mod manifests;
 pub mod metrics;
 pub mod provider;
 pub mod reconcile;
