@@ -20,7 +20,13 @@ use prometheus_client::{
 };
 use strum::IntoStaticStr;
 
-use crate::Error;
+use crate::{
+    Error,
+    crd::{ConditionStatus, ConditionType},
+    metrics::resources::ResourceCollector,
+};
+
+pub mod resources;
 
 /// Prefix of every operator series.
 pub const PREFIX: &str = "truenas_operator";
@@ -54,6 +60,18 @@ impl EncodeLabelValue for ReconcileOutcome {
 }
 
 impl EncodeLabelValue for ExternalAction {
+    fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
+        encoder.write_str(self.into())
+    }
+}
+
+impl EncodeLabelValue for ConditionType {
+    fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
+        encoder.write_str(self.into())
+    }
+}
+
+impl EncodeLabelValue for ConditionStatus {
     fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
         encoder.write_str(self.into())
     }
@@ -121,6 +139,9 @@ pub struct Metrics {
     /// outage removes the old series instead of leaving it at 1 beside the new one.
     provider_versions: Mutex<HashMap<(String, String), String>>,
     controller_stream_errors: Family<KindLabels, Counter>,
+    /// Reads every registered reflector store on each scrape (`resources`,
+    /// `resource_condition`).
+    resources: Arc<ResourceCollector>,
 }
 
 impl Default for Metrics {
@@ -181,6 +202,8 @@ impl Default for Metrics {
             "Controller watch stream errors by kind (not reconcile failures)",
             controller_stream_errors.clone(),
         );
+        let resources = Arc::new(ResourceCollector::default());
+        ops.register_collector(Box::new(resources.clone()));
 
         Self {
             registry,
@@ -194,6 +217,7 @@ impl Default for Metrics {
             provider_info,
             provider_versions: Mutex::new(HashMap::new()),
             controller_stream_errors,
+            resources,
         }
     }
 }
@@ -313,6 +337,15 @@ impl Metrics {
                 })
                 .set(1);
         }
+    }
+
+    /// Read `kind`'s resources from `store` on every scrape (counts by condition, and each
+    /// resource's conditions).
+    pub fn register_store<K: crate::crd::Managed>(
+        &self,
+        store: kube::runtime::reflector::Store<K>,
+    ) {
+        self.resources.register(store);
     }
 
     /// A ProviderConfig left the cluster: drop its series so a stale `provider_ready=0` cannot

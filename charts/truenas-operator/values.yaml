@@ -22,13 +22,24 @@ logging:
 http:
   port: 8080
 
-# Monitoring-stack integration. Off by default because the ServiceMonitor needs the Prometheus
-# Operator's CRDs, which the cluster may not have.
+# Monitoring-stack integration. Everything off by default because each piece needs a
+# CRD or a sidecar the cluster may not have: ServiceMonitor and PrometheusRule need the
+# Prometheus Operator, the dashboard ConfigMap needs a Grafana sidecar watching for its label.
 monitoring:
   serviceMonitor:
     enabled: false
     interval: 30s
     # Extra labels, for example the release selector a Prometheus instance matches on.
+    labels: {}
+  dashboard:
+    enabled: false
+    # The label the Grafana sidecar selects dashboards by.
+    label: grafana_dashboard
+    labelValue: "1"
+    # For example the sidecar's folder annotation.
+    annotations: {}
+  prometheusRule:
+    enabled: false
     labels: {}
 
 replicaCount: 1
