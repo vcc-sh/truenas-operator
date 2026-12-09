@@ -634,6 +634,17 @@ async fn role_errors_exit_four() {
         "backups.yaml",
         &dataset("backups", "    name: tank/backups\n", ""),
     );
+    // Waits on the denied dataset: never reaches the box, so it does not mask the exit code.
+    write(
+        dir.path(),
+        "hourly.yaml",
+        &doc(
+            "SnapshotTask",
+            "storage",
+            "hourly",
+            "  forProvider:\n    naming_schema: auto-%Y\n    datasetRef:\n      name: backups\n",
+        ),
+    );
 
     for extra in [&[][..], &["--exit-code"][..]] {
         let mut args = vec!["diff", dir.path().to_str().unwrap()];
@@ -643,6 +654,7 @@ async fn role_errors_exit_four() {
         let text = stdout(&out);
         assert!(text.contains("! SshSettings ssh"), "{text}");
         assert!(text.contains("! Dataset backups"), "{text}");
+        assert!(text.contains("? SnapshotTask hourly"), "{text}");
     }
     no_writes(&m);
 }

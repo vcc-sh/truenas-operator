@@ -114,6 +114,10 @@ pub struct Row {
     /// The error was the API key's roles forbidding the call; not part of the output.
     #[serde(skip)]
     pub role_denied: bool,
+    /// The row's resource was looked up on the box (whatever the answer); not part of the
+    /// output.
+    #[serde(skip)]
+    pub reached_box: bool,
 }
 
 impl Row {
@@ -187,13 +191,16 @@ impl Plan {
             .any(|r| !matches!(r.action, Action::InSync | Action::Paused))
     }
 
-    /// Whether every row failed because the API key's roles forbid the call.
+    /// Whether every row that reached the box failed because the API key's roles forbid the
+    /// call, and at least one did. Rows that never asked the box (waiting, undecidable, a check
+    /// made before any call) do not count either way.
     pub fn all_role_denied(&self) -> bool {
-        !self.rows.is_empty()
+        self.rows.iter().any(|r| r.role_denied)
             && self
                 .rows
                 .iter()
-                .all(|r| r.action == Action::Error && r.role_denied)
+                .filter(|r| r.reached_box)
+                .all(|r| r.role_denied)
     }
 }
 
@@ -668,6 +675,7 @@ fn plan_one<'a>(
     let row = error_row(
         m,
         &crate::Error::Invalid(format!("unknown kind {}", m.kind)),
+        false,
     );
     async move {
         Ok(Planned {
@@ -687,20 +695,20 @@ async fn row_for<K: External>(
     cx: &ExternalContext,
     options: &Options,
 ) -> Result<Planned, crate::Error> {
-    let failed = |e: &crate::Error| Planned {
-        row: error_row(m, e),
+    let failed = |e: &crate::Error, reached_box| Planned {
+        row: error_row(m, e, reached_box),
         resolution: Some(Resolution::Blocked),
     };
     let obj: K = match serde_json::from_value(m.value.clone()) {
         Ok(obj) => obj,
-        Err(e) => return Ok(failed(&crate::Error::Serde(e))),
+        Err(e) => return Ok(failed(&crate::Error::Serde(e), false)),
     };
     let paused = is_paused(m);
     // What the operator refuses before reading anything; a paused resource is never applied.
     if !paused {
         let policies = obj.management_policies();
         if let Err(e) = observe_only_check::<K>(policies) {
-            return Ok(failed(&e));
+            return Ok(failed(&e, false));
         }
         if matches!(K::IDENTITY, Identity::Singleton) {
             let siblings = set
@@ -710,19 +718,16 @@ async fn row_for<K: External>(
                 .filter_map(|s| serde_json::from_value::<K>(s.value.clone()).ok())
                 .map(Arc::new);
             if let Some(other) = conflict(siblings, &obj) {
-                return Ok(failed(&crate::Error::Conflict { other }));
+                return Ok(failed(&crate::Error::Conflict { other }, false));
             }
         }
     }
 
-    let Looked {
+    let Desired {
         desired,
         not_compared,
-        external,
-        observed,
-        unfindable,
-    } = match look_up(&obj, resolver, cx).await {
-        Ok(looked) => looked,
+    } = match desired_of(&obj, resolver).await {
+        Ok(desired) => desired,
         Err(crate::Error::UnresolvedRef { kind, name }) => {
             let waits = format!("waits on {kind} {name} ({})", resolver.why(kind, &name));
             let (action, message) = if paused {
@@ -735,8 +740,16 @@ async fn row_for<K: External>(
                 resolution: Some(Resolution::Blocked),
             });
         }
+        Err(e) => return Ok(failed(&e, false)),
+    };
+    let Found {
+        external,
+        observed,
+        unfindable,
+    } = match look_up(&obj, &desired, cx).await {
+        Ok(found) => found,
         Err(e) if is_transport(&e) => return Err(e),
-        Err(e) => return Ok(failed(&e)),
+        Err(e) => return Ok(failed(&e, true)),
     };
     // Without an id or anything to match by, the box cannot say whether the object exists:
     // the operator, which keeps the id in the resource's status, may well know it.
@@ -793,7 +806,7 @@ async fn row_for<K: External>(
                 let message = format!("drift at {}; policy forbids update", summarize(&drift));
                 (Action::Drift, message, drift)
             }
-            Err(e) => return Ok(failed(&e)),
+            Err(e) => return Ok(failed(&e, true)),
         }
     };
     let values = if options.verbose {
@@ -805,6 +818,7 @@ async fn row_for<K: External>(
     row.fields = fields;
     row.not_compared = not_compared;
     row.values = values;
+    row.reached_box = true;
     Ok(Planned {
         row,
         resolution: Some(resolution),
@@ -824,10 +838,10 @@ async fn removed_row_for<K: External>(
     };
     let obj: K = match serde_json::from_value(m.value.clone()) {
         Ok(obj) => obj,
-        Err(e) => return Ok(failed(error_row(m, &crate::Error::Serde(e)))),
+        Err(e) => return Ok(failed(error_row(m, &crate::Error::Serde(e), false))),
     };
-    let looked = match look_up(&obj, resolver, cx).await {
-        Ok(looked) => looked,
+    let desired = match desired_of(&obj, resolver).await {
+        Ok(desired) => desired.desired,
         Err(crate::Error::UnresolvedRef { kind, name }) => {
             let message = format!(
                 "cannot be looked up: waits on {kind} {name} ({})",
@@ -835,9 +849,14 @@ async fn removed_row_for<K: External>(
             );
             return Ok(failed(new_row(m, Action::Error, message)));
         }
-        Err(e) if is_transport(&e) => return Err(e),
-        Err(e) => return Ok(failed(error_row(m, &e))),
+        Err(e) => return Ok(failed(error_row(m, &e, false))),
     };
+    let looked = match look_up(&obj, &desired, cx).await {
+        Ok(found) => found,
+        Err(e) if is_transport(&e) => return Err(e),
+        Err(e) => return Ok(failed(error_row(m, &e, true))),
+    };
+    let reached_box = looked.unfindable.is_none();
     // `nothing on the box` only when the box was asked; otherwise the outcome if it exists.
     let removal = match (&looked.observed, &looked.unfindable) {
         (None, None) => gone::<K>(),
@@ -846,7 +865,11 @@ async fn removed_row_for<K: External>(
                 unverified: looked.unfindable.is_some(),
                 ..removal
             },
-            Err(e) => return Ok(failed(new_row(m, Action::Error, e.to_string()))),
+            Err(e) => {
+                let mut row = new_row(m, Action::Error, e.to_string());
+                row.reached_box = reached_box;
+                return Ok(failed(row));
+            }
         },
     };
     // A box id that is a number says nothing to a reader; the resource name does.
@@ -856,6 +879,7 @@ async fn removed_row_for<K: External>(
     };
     let mut row = new_row(m, Action::Removed, removal_message(&object, &removal));
     row.removal = Some(removal);
+    row.reached_box = reached_box;
     let resolution = looked
         .observed
         .is_some()
@@ -865,30 +889,45 @@ async fn removed_row_for<K: External>(
     Ok(Planned { row, resolution })
 }
 
-/// The desired state and the box object, as the operator's apply finds them.
-struct Looked {
+/// The desired state, as the operator's apply builds it.
+struct Desired {
     /// `forProvider` with references resolved and secret references removed.
     desired: Value,
     /// Pointers of the fields the removed secret references would fill.
     not_compared: Vec<String>,
+}
+
+/// `forProvider` with references resolved through `resolver` and secret references stripped
+/// (the CLI has no Secret values). Never asks the box.
+async fn desired_of<K: External>(
+    obj: &K,
+    resolver: &ManifestResolver,
+) -> Result<Desired, crate::Error> {
+    let mut desired = serde_json::to_value(obj.for_provider())?;
+    resolve_refs::<K>(&mut desired, resolver).await?;
+    let not_compared = strip_secret_refs(&mut desired)?;
+    Ok(Desired {
+        desired,
+        not_compared,
+    })
+}
+
+/// The box object, as the operator's apply finds it.
+struct Found {
     external: Option<String>,
     observed: Option<Value>,
     /// Why the box could not be asked: no external name and nothing to match by.
     unfindable: Option<String>,
 }
 
-/// References resolved through `resolver`, secret references stripped (the CLI has no Secret
-/// values), then the box object: by the external-name annotation (status is not available
+/// The box object for `desired`: by the external-name annotation (status is not available
 /// offline) or a singleton's service name, else by the kind's `MATCH_BY` fields. Without
-/// either, the box is not asked and [`Looked::unfindable`] says why.
+/// either, the box is not asked and [`Found::unfindable`] says why.
 async fn look_up<K: External>(
     obj: &K,
-    resolver: &ManifestResolver,
+    desired: &Value,
     cx: &ExternalContext,
-) -> Result<Looked, crate::Error> {
-    let mut desired = serde_json::to_value(obj.for_provider())?;
-    resolve_refs::<K>(&mut desired, resolver).await?;
-    let not_compared = strip_secret_refs(&mut desired)?;
+) -> Result<Found, crate::Error> {
     let mut external = obj
         .annotations()
         .get(annotations::EXTERNAL_NAME)
@@ -896,7 +935,7 @@ async fn look_up<K: External>(
         .or_else(singleton_name::<K>);
     let unfindable = match &external {
         Some(_) => None,
-        None => unmatched::<K>(&desired),
+        None => unmatched::<K>(desired),
     };
     let mut observed = match &external {
         Some(id) => K::observe(cx, id).await?,
@@ -905,16 +944,14 @@ async fn look_up<K: External>(
     if observed.is_none()
         && external.is_none()
         && unfindable.is_none()
-        && let Some(found) = K::find(cx, &desired).await?
+        && let Some(found) = K::find(cx, desired).await?
     {
         external = K::external_name_of(&found);
         if external.is_some() {
             observed = Some(found);
         }
     }
-    Ok(Looked {
-        desired,
-        not_compared,
+    Ok(Found {
         external,
         observed,
         unfindable,
@@ -972,11 +1009,15 @@ fn new_row(m: &Manifest, action: Action, message: impl Into<String>) -> Row {
         removal: None,
         values: Vec::new(),
         role_denied: false,
+        reached_box: false,
     }
 }
 
-fn error_row(m: &Manifest, e: &crate::Error) -> Row {
+/// An error row; `reached_box`: the box answered with the error (or after it, a local check
+/// failed), as opposed to a check made before any box call.
+fn error_row(m: &Manifest, e: &crate::Error, reached_box: bool) -> Row {
     let mut row = new_row(m, Action::Error, e.to_string());
+    row.reached_box = reached_box;
     row.role_denied = matches!(
         e,
         crate::Error::Role { .. } | crate::Error::Api(truenas_api::Error::RoleDenied { .. })
@@ -1210,6 +1251,7 @@ mod tests {
             removal: None,
             values: vec![],
             role_denied: false,
+            reached_box: false,
         }
     }
 
@@ -1223,13 +1265,38 @@ mod tests {
         assert_eq!(busy.summary.in_sync, 1);
         assert_eq!(row(Action::Drift, "").symbol(), '~');
         assert_eq!(row(Action::Removed, "").symbol(), '-');
-        let mut denied_row = row(Action::Error, "x");
-        denied_row.role_denied = true;
-        let denied = Plan::new(vec![denied_row]);
-        assert!(denied.all_role_denied());
-        assert!(!Plan::new(vec![row(Action::Error, "x")]).all_role_denied());
-        assert!(!Plan::new(vec![]).all_role_denied());
         assert!(!busy.all_role_denied());
+    }
+
+    #[test]
+    fn all_role_denied_looks_only_at_rows_that_reached_the_box() {
+        let denied = || {
+            let mut r = row(Action::Error, "Not authorized");
+            r.role_denied = true;
+            r.reached_box = true;
+            r
+        };
+        let reached = |action| {
+            let mut r = row(action, "");
+            r.reached_box = true;
+            r
+        };
+        let local_error = row(Action::Error, "observe-only");
+        assert!(Plan::new(vec![denied()]).all_role_denied());
+        assert!(
+            Plan::new(vec![
+                denied(),
+                row(Action::Waiting, "waits on Dataset a (blocked above)"),
+                row(Action::Undecidable, "no external-name annotation"),
+                local_error,
+            ])
+            .all_role_denied()
+        );
+        assert!(!Plan::new(vec![denied(), reached(Action::InSync)]).all_role_denied());
+        assert!(!Plan::new(vec![denied(), reached(Action::Error)]).all_role_denied());
+        assert!(!Plan::new(vec![row(Action::Error, "x")]).all_role_denied());
+        assert!(!Plan::new(vec![row(Action::Waiting, "")]).all_role_denied());
+        assert!(!Plan::new(vec![]).all_role_denied());
     }
 }
 
@@ -1604,6 +1671,26 @@ mod plan_tests {
             assert!(r.role_denied, "{r:?}");
         }
         assert!(plan.all_role_denied());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_denied_lookup_with_waiting_dependants_is_all_role_denied() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        m.on("pool.dataset.query", |_| {
+            Reply::errname("EACCES", "Not authorized")
+        });
+        let text = [
+            dataset("backups", "    name: tank/backups\n", ""),
+            snapshot_task("hourly", "backups"),
+        ]
+        .concat();
+        let plan = plan_text(&m, &text, None, Options::default()).await;
+
+        assert!(row(&plan, "ns", "backups").role_denied);
+        assert_eq!(row(&plan, "ns", "hourly").action, Action::Waiting);
+        assert!(plan.all_role_denied());
+        no_writes(&m);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -234,6 +234,7 @@ mod tests {
             removal: None,
             values: Vec::new(),
             role_denied: false,
+            reached_box: false,
         }
     }
 
