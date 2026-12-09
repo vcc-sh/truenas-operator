@@ -1,5 +1,5 @@
 # Artifact Hub repository metadata, pushed next to the chart on GHCR by the publish workflow
 # (https://artifacthub.io/docs/topics/repositories/helm-charts/#oci-support). repositoryID is
 # the ID Artifact Hub assigns when the repository is added there; set it to claim ownership
-# and get the verified publisher badge. Not listed yet.
-# repositoryID: <assigned when the repository is added to Artifact Hub>
+# and get the verified publisher badge.
+repositoryID: 8d173993-410b-40b0-82e0-6fc6e8f4c5b5
