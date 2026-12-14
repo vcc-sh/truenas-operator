@@ -19,6 +19,15 @@ one version.
 
 - The minimum supported Rust version is 1.95 (gitoxide, used by `diff --base`).
 
+### Fixed
+
+- A failed delete no longer counts as "already gone" on the error's text. A `Dataset` deleted
+  together with an `SmbShare` that references it could lose the race on the box (the dataset
+  delete removes the share first and fails with an `ENOENT` about the share), and the operator
+  dropped the finalizer with the dataset still there. The object is now queried after a failed
+  delete: gone is done, anything else keeps the resource Terminating and retries (#21).
+- The client logs the method, errno name and reason of a failed call at debug level.
+
 ## [0.1.0] - 2026-12-09
 
 The first release: the `truenas-api` crate generated from the TrueNAS 25.10 API document, its

@@ -154,7 +154,7 @@ flowchart LR
     DEL([resource deleted]) --> Q{deletionPolicy: Delete<br/>and Delete allowed<br/>and the kind has a delete?}
     Q -- yes --> DB{data-bearing kind?}
     DB -- "yes, deleteOptions absent" --> HOLD[Synced=False/DeleteOptionsRequired<br/>stays Terminating] --> DEL
-    DB -- "no, or options given" --> API["delete on the box<br/>(already gone counts as done)"] --> F[remove finalizer]
+    DB -- "no, or options given" --> API["delete on the box<br/>(gone by a query counts as done;<br/>any other failure stays Terminating)"] --> F[remove finalizer]
     Q -- no --> O[orphan: box untouched] --> F
 ```
 

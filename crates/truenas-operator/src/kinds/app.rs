@@ -10,7 +10,10 @@ use crate::{
     Error,
     compare::{self, Rules},
     crd::managed::managed_kind,
-    external::{Deletion, External, ExternalContext, JobBracket, NoBracket, call, is_gone, read},
+    external::{
+        Deletion, External, ExternalContext, JobBracket, NoBracket, call, deletion_after_error,
+        read,
+    },
     kind::{Hook, Identity, Kind, Method, Methods, Mode, Ref, Roles},
     kinds::RefKind,
 };
@@ -277,8 +280,7 @@ impl External for App {
         let options = options.unwrap_or_else(|| json!({}));
         match call(cx, &DELETE, vec![json!(external), options], &mut NoBracket).await {
             Ok(_) => Ok(Deletion::Deleted),
-            Err(e) if is_gone(&e) => Ok(Deletion::AlreadyGone),
-            Err(e) => Err(e),
+            Err(e) => deletion_after_error::<Self>(cx, external, e).await,
         }
     }
 

@@ -225,6 +225,14 @@ async fn delete_passes_options_verbatim_and_maps_absence() {
             Reply::ok(json!(true))
         }
     });
+    // Absence is decided by a query, not by the delete's error text.
+    m.on("pool.dataset.query", |p| {
+        if p[0].to_string().contains("tank/gone") {
+            Reply::ok(json!([]))
+        } else {
+            Reply::ok(json!([{"id": "tank/x", "name": "tank/x"}]))
+        }
+    });
     let cx = context(&m).await;
     assert_eq!(
         Dataset::delete(&cx, "tank/x", Some(json!({"recursive": true})))
@@ -248,6 +256,47 @@ async fn delete_passes_options_verbatim_and_maps_absence() {
     assert_eq!(
         Dataset::delete(&cx, "tank/null", None).await.unwrap(),
         Deletion::Deleted
+    );
+}
+
+/// A dataset delete removes the dataset's shares first; one removed moments earlier by its own
+/// controller fails the whole delete with an ENOENT about the share, while the dataset is still
+/// there. Only a query of the object itself may turn a delete error into absence.
+#[tokio::test]
+async fn a_delete_error_about_another_object_is_not_absence() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.delete", |_| {
+        Reply::errname("ENOENT", "SharingSMB 33 does not exist")
+    });
+    m.on("pool.dataset.query", |_| {
+        Reply::ok(json!([{"id": "tank/x", "name": "tank/x"}]))
+    });
+    let cx = context(&m).await;
+    let err = Dataset::delete(&cx, "tank/x", Some(json!({"recursive": true})))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::Api(truenas_api::Error::Api(api)) if api.reason.as_deref() == Some("SharingSMB 33 does not exist")),
+        "{err:?}"
+    );
+    assert_eq!(params(&m, "pool.dataset.query").len(), 1);
+}
+
+/// The same error with the object really gone (a dataset deleted by hand mid-reconcile) is
+/// absence, and so is any other delete error once the query comes back empty.
+#[tokio::test]
+async fn a_delete_error_with_the_object_gone_is_absence() {
+    let m = MockBox::start().await;
+    m.on("pool.dataset.delete", |_| {
+        Reply::errname("EBUSY", "dataset is busy")
+    });
+    m.on("pool.dataset.query", |_| Reply::ok(json!([])));
+    let cx = context(&m).await;
+    assert_eq!(
+        Dataset::delete(&cx, "tank/x", Some(json!({"recursive": true})))
+            .await
+            .unwrap(),
+        Deletion::AlreadyGone
     );
 }
 
