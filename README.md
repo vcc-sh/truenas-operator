@@ -21,6 +21,11 @@ manage, and `truenasctl diff` shows what the operator would do with a directory 
 against a git ref, what the removals would destroy) before the pull request.
 [`docs/coverage.md`](docs/coverage.md) is the honest status of every kind at any moment.
 
+A Dataset and an SmbShare applied from two short manifests, both reported Ready, the dataset
+and the share showing up in the TrueNAS UI, then removed again from the same YAML:
+
+![Terminal applying a Dataset and an SmbShare; both go Ready, the dataset and share appear in the TrueNAS UI, then kubectl delete removes them again](docs/demo.gif)
+
 **Documentation: <https://vcc-sh.github.io/truenas-operator/>**: getting started, architecture,
 examples, secrets, operating, the CRD reference and JSON schemas for editors.
 
