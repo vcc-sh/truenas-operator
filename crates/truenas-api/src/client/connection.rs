@@ -167,6 +167,15 @@ impl Connection {
         match tokio::time::timeout_at(deadline, reply_rx).await {
             Ok(Ok(Delivery::Reply(Ok(value)))) => Ok(value),
             Ok(Ok(Delivery::Reply(Err(frame)))) => {
+                // `trace` and `extra` stay out: they carry server paths and call arguments.
+                let data = frame.data.as_ref();
+                tracing::debug!(
+                    method,
+                    code = frame.code,
+                    errname = data.and_then(|d| d.errname.as_deref()),
+                    reason = data.and_then(|d| d.reason.as_deref()),
+                    "call failed"
+                );
                 Err(RequestFailure::Failed(Error::from_frame(method, *frame)))
             }
             Ok(Ok(Delivery::NotSent)) => Err(RequestFailure::NotSent),

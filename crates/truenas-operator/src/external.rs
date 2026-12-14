@@ -5,6 +5,7 @@
 use std::{future::Future, time::Duration};
 
 use serde_json::{Value, json};
+use tracing::debug;
 use truenas_api::{RetryPolicy, job::JobId};
 
 use crate::{
@@ -188,16 +189,23 @@ fn first_item(result: Value) -> Result<Option<Value>, Error> {
     }
 }
 
-pub(crate) fn is_gone(e: &Error) -> bool {
-    match e {
-        Error::Api(truenas_api::Error::Api(api)) => {
-            api.errname.as_deref() == Some("ENOENT")
-                || api
-                    .reason
-                    .as_deref()
-                    .is_some_and(|r| r.contains("does not exist") || r.contains("not found"))
+/// What a failed delete means, decided by a query of the object and never by the error's
+/// text: a dataset delete removes the dataset's shares first and fails with an `ENOENT` about a
+/// share its own controller removed moments earlier, while the dataset is still there (#21).
+/// Gone is `AlreadyGone`; still there, or unknowable, is the delete's error, so the finalizer
+/// stays and the delete is tried again.
+pub(crate) async fn deletion_after_error<K: External>(
+    cx: &ExternalContext,
+    external: &str,
+    error: Error,
+) -> Result<Deletion, Error> {
+    match K::observe(cx, external).await {
+        Ok(None) => Ok(Deletion::AlreadyGone),
+        Ok(Some(_)) => Err(error),
+        Err(observe) => {
+            debug!(error = %observe, "could not check whether the object is gone");
+            Err(error)
         }
-        _ => false,
     }
 }
 
@@ -283,11 +291,10 @@ impl<K: Overlay> External for K {
             .ok_or_else(|| Error::Invalid(format!("{} objects cannot be deleted", K::SERVICE)))?;
         let mut params = vec![id_value::<K>(external)?];
         params.extend(options);
-        // Delete methods answer `true`, the id or `null`; absence is an ENOENT-style error.
+        // Delete methods answer `true`, the id or `null`.
         match call(cx, method, params, &mut NoBracket).await {
             Ok(_) => Ok(Deletion::Deleted),
-            Err(e) if is_gone(&e) => Ok(Deletion::AlreadyGone),
-            Err(e) => Err(e),
+            Err(e) => deletion_after_error::<Self>(cx, external, e).await,
         }
     }
 
