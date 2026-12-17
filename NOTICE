@@ -1,0 +1,7 @@
+truenas-operator
+Copyright The vcc.sh Authors
+
+truenas-operator, including truenasctl and the Helm chart, is licensed under
+the Apache License, Version 2.0; see LICENSE. Contributions are accepted under
+that licence, as its section 5 provides, and each contributor keeps the
+copyright in what they write. "The vcc.sh Authors" means all of them together.

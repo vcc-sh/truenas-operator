@@ -14,6 +14,8 @@ one version.
   the pull request. `--base` also reads the resources at a git ref through gitoxide and reports
   what the removals since then would do, including destroys and refusals. `--format text|json|yaml`,
   `--verbose`, and `--exit-code` (exit 6 when there is something to do).
+- `NOTICE`, naming the copyright holder as The vcc.sh Authors. The `LICENSE` boilerplate,
+  the README and the docs footer say the same.
 
 ### Changed
 
