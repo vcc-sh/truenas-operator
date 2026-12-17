@@ -2,6 +2,7 @@ site_name: truenas-operator
 site_description: TrueNAS configuration as Kubernetes custom resources.
 site_url: https://vcc-sh.github.io/truenas-operator/
 repo_url: https://github.com/vcc-sh/truenas-operator
+copyright: Copyright The vcc.sh Authors
 edit_uri: ""
 docs_dir: docs
 strict: true
