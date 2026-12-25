@@ -25,7 +25,7 @@ use crate::{
         self, Cleanup, Step, cleanup_decision, conflict, observe_only_check, singleton_name,
         summarize,
     },
-    refs::{self, references, resolve_refs},
+    refs::{self, holding_references, references, resolve_refs},
     secrets::{redact, strip_secret_refs},
 };
 
@@ -113,6 +113,11 @@ pub struct Removal {
     /// match it by): the outcome is the one that applies if it exists.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unverified: bool,
+    /// Resources still in the input that hold a reference to this one, as `Kind name`: the
+    /// operator would keep it Terminating (`DependentsExist`) and destroy nothing until they
+    /// are removed too. Only ever set on a [`CleanupKind::Destroy`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -168,7 +173,10 @@ pub struct Summary {
     pub undecidable: usize,
     pub paused: usize,
     pub removed: usize,
+    /// Removals that destroy the box object as soon as the resource is deleted.
     pub destroy: usize,
+    /// Destroys that wait for resources still in the input that reference the removed one.
+    pub blocked: usize,
     /// Removals that would stick on their finalizer: refused, or paused.
     pub refused: usize,
     pub in_sync: usize,
@@ -199,10 +207,15 @@ impl Plan {
                 Action::Error => s.errors += 1,
                 Action::Removed => {
                     s.removed += 1;
-                    match r.removal.as_ref().map(|r| r.cleanup) {
-                        Some(CleanupKind::Destroy) => s.destroy += 1,
-                        Some(CleanupKind::Refused | CleanupKind::Stuck) => s.refused += 1,
-                        _ => {}
+                    match r
+                        .removal
+                        .as_ref()
+                        .map(|r| (r.cleanup, r.blocked_by.is_empty()))
+                    {
+                        Some((CleanupKind::Destroy, true)) => s.destroy += 1,
+                        Some((CleanupKind::Destroy, false)) => s.blocked += 1,
+                        Some((CleanupKind::Refused | CleanupKind::Stuck, _)) => s.refused += 1,
+                        Some((CleanupKind::Orphan | CleanupKind::Gone, _)) | None => {}
                     }
                 }
             }
@@ -249,6 +262,43 @@ fn references_of(m: &Manifest) -> Vec<(RefKind, String)> {
         for_each_kind!(dispatch);
     }
     Vec::new()
+}
+
+/// The references of `m` that keep their target from being deleted on the box.
+fn holding_references_of(m: &Manifest) -> Vec<(RefKind, String)> {
+    let for_provider = m.value.pointer("/spec/forProvider").unwrap_or(&Value::Null);
+    macro_rules! dispatch {
+        ($k:ident) => {
+            if m.kind == <$k as Resource>::kind(&()) {
+                return holding_references::<$k>(for_provider);
+            }
+        };
+    }
+    {
+        use crate::kinds::*;
+        for_each_kind!(dispatch);
+    }
+    Vec::new()
+}
+
+/// The resources of `current` that hold a reference to the removed `m`, as `Kind name` in
+/// input order: the operator's rule for `DependentsExist`, applied to the manifests. A referrer
+/// removed along with `m` is not in `current` and does not count; the operator orders the two.
+pub fn blocked_by(current: &Set, m: &Manifest) -> Vec<String> {
+    let Ok(kind) = m.kind.parse::<RefKind>() else {
+        return Vec::new();
+    };
+    current
+        .items
+        .iter()
+        .filter(|r| r.namespace == m.namespace)
+        .filter(|r| {
+            holding_references_of(r)
+                .iter()
+                .any(|(k, name)| *k == kind && *name == m.name)
+        })
+        .map(|r| format!("{} {}", r.kind, r.name))
+        .collect()
 }
 
 /// `set.items` indices in dependency levels: every resource comes after the resources it
@@ -380,6 +430,7 @@ fn gone<K: Kind>() -> Removal {
         delete_options: None,
         no_delete_method: K::METHODS.delete.is_none(),
         unverified: false,
+        blocked_by: Vec::new(),
     }
 }
 
@@ -417,6 +468,7 @@ fn removal_decision<K: Managed + Kind>(obj: &K) -> Result<Removal, Error> {
         delete_options,
         no_delete_method,
         unverified: false,
+        blocked_by: Vec::new(),
     })
 }
 
@@ -458,6 +510,12 @@ fn cleanup_message(external: &str, r: &Removal) -> String {
             }
             if r.data_bearing {
                 s.push_str(", data-bearing");
+            }
+            if !r.blocked_by.is_empty() {
+                s.push_str(&format!(
+                    ", blocked by {} (still in the directory)",
+                    summarize(&r.blocked_by)
+                ));
             }
             s
         }
@@ -613,7 +671,10 @@ pub async fn plan(
     let mut resolvers = HashMap::new();
     let mut rows = plan_set(&current, Pass::Current, &mut resolvers, cx, options).await?;
     if let Some(removed) = removed {
-        rows.extend(plan_set(&removed, Pass::Removed, &mut resolvers, cx, options).await?);
+        let pass = Pass::Removed {
+            current: &current.set,
+        };
+        rows.extend(plan_set(&removed, pass, &mut resolvers, cx, options).await?);
     }
     Ok(Plan::new(rows))
 }
@@ -660,9 +721,13 @@ fn select_provider(
 
 /// Which question a row answers: the next reconcile, or the cleanup after a removal.
 #[derive(Clone, Copy)]
-enum Pass {
+enum Pass<'a> {
     Current,
-    Removed,
+    /// `current` is the input the resource was removed from: what still references it there
+    /// holds its destroy back.
+    Removed {
+        current: &'a Set,
+    },
 }
 
 /// A row, and what references to its resource resolve to from now on (`None`: unknown).
@@ -677,7 +742,7 @@ struct Planned {
 /// then namespace, then name.
 async fn plan_set(
     ordered: &Ordered,
-    pass: Pass,
+    pass: Pass<'_>,
     resolvers: &mut HashMap<String, ManifestResolver>,
     cx: &ExternalContext,
     options: &Options,
@@ -749,7 +814,7 @@ fn kind_rank(kind: &str) -> usize {
 fn plan_one<'a>(
     m: &'a Manifest,
     set: &'a Set,
-    pass: Pass,
+    pass: Pass<'a>,
     resolver: &'a ManifestResolver,
     cx: &'a ExternalContext,
     options: &'a Options,
@@ -759,7 +824,9 @@ fn plan_one<'a>(
             if m.kind == <$k as Resource>::kind(&()) {
                 return match pass {
                     Pass::Current => row_for::<$k>(m, set, resolver, cx, options).boxed(),
-                    Pass::Removed => removed_row_for::<$k>(m, resolver, cx).boxed(),
+                    Pass::Removed { current } => {
+                        removed_row_for::<$k>(m, current, resolver, cx).boxed()
+                    }
                 };
             }
         };
@@ -925,6 +992,7 @@ async fn row_for<K: External>(
 /// `Err` only for a transport failure.
 async fn removed_row_for<K: External>(
     m: &Manifest,
+    current: &Set,
     resolver: &ManifestResolver,
     cx: &ExternalContext,
 ) -> Result<Planned, crate::Error> {
@@ -975,6 +1043,14 @@ async fn removed_row_for<K: External>(
         (Some(_), _) | (None, Some(_)) => match removal_decision(&obj) {
             Ok(removal) => Removal {
                 unverified: looked.unfindable.is_some(),
+                // Only a destroy calls the box, so only a destroy waits for dependents.
+                blocked_by: match removal.cleanup {
+                    CleanupKind::Destroy => blocked_by(current, m),
+                    CleanupKind::Orphan
+                    | CleanupKind::Refused
+                    | CleanupKind::Stuck
+                    | CleanupKind::Gone => Vec::new(),
+                },
                 ..removal
             },
             Err(e) => {
@@ -2076,6 +2152,130 @@ mod plan_tests {
         assert_eq!(plan.summary.destroy, 2);
         assert_eq!(plan.summary.refused, 1);
         no_writes(&m);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_destroy_is_blocked_by_what_still_references_it() {
+        let m = MockBox::start().await;
+        empty_box(&m);
+        table(
+            &m,
+            "pool.dataset.query",
+            json!([
+                box_dataset("tank/media"),
+                box_dataset("tank/media/films"),
+                box_dataset("tank/kept"),
+                box_dataset("tank/both")
+            ]),
+        );
+        table(
+            &m,
+            "sharing.smb.query",
+            json!([{"id": 7, "name": "both", "path": "/mnt/tank/both"}]),
+        );
+        let destroy = "  deletionPolicy: Delete\n  deleteOptions:\n    recursive: true\n";
+        let share = |name: &str, dataset: &str| {
+            doc(
+                "SmbShare",
+                "sharing",
+                name,
+                &format!(
+                    "  deletionPolicy: Delete\n  forProvider:\n    name: {name}\n    pathRef:\n      name: {dataset}\n"
+                ),
+            )
+        };
+        // Still in the directory: a child dataset and a share of `media`, a snapshot task on
+        // `kept`. Removed with their target: the share of `both`.
+        let current = [
+            dataset(
+                "films",
+                "    name: films\n    parentRef:\n      name: media\n",
+                "",
+            ),
+            share("media", "media"),
+            snapshot_task("hourly", "kept"),
+        ]
+        .concat();
+        let base = [
+            current.clone(),
+            dataset("media", "    name: tank/media\n", destroy),
+            dataset(
+                "kept",
+                "    name: tank/kept\n",
+                "  deletionPolicy: Orphan\n",
+            ),
+            dataset("both", "    name: tank/both\n", destroy),
+            share("both", "both"),
+        ]
+        .concat();
+        let plan = plan_text(&m, &current, Some(&base), Options::default()).await;
+
+        let removal = |name: &str| {
+            let r = plan
+                .rows
+                .iter()
+                .find(|r| r.action == Action::Removed && r.kind == "Dataset" && r.name == name)
+                .unwrap_or_else(|| panic!("no removed Dataset {name} in {:?}", plan.rows));
+            (
+                r.message.as_str(),
+                r.removal.as_ref().unwrap().blocked_by.clone(),
+            )
+        };
+        assert_eq!(
+            removal("media"),
+            (
+                "destroy tank/media on the box, recursive, data-bearing, blocked by Dataset \
+                 films, SmbShare media (still in the directory)",
+                vec!["Dataset films".to_string(), "SmbShare media".to_string()]
+            )
+        );
+        // An orphan reaches nothing on the box: what references it holds nothing back.
+        assert_eq!(removal("kept"), ("orphan, box keeps tank/kept", vec![]));
+        // Its only referrer is removed with it: the operator orders the two.
+        assert_eq!(
+            removal("both"),
+            (
+                "destroy tank/both on the box, recursive, data-bearing",
+                vec![]
+            )
+        );
+        assert_eq!(plan.summary.removed, 4);
+        assert_eq!(plan.summary.destroy, 2);
+        assert_eq!(plan.summary.blocked, 1);
+        let json = serde_json::to_value(&plan).unwrap();
+        let media = json["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == "removed" && r["name"] == "media")
+            .unwrap();
+        assert_eq!(
+            media["removal"]["blocked_by"],
+            json!(["Dataset films", "SmbShare media"])
+        );
+        assert_eq!(json["summary"]["blocked"], 1);
+        no_writes(&m);
+    }
+
+    #[test]
+    fn a_non_holding_reference_blocks_nothing() {
+        let user = doc(
+            "User",
+            "accounts",
+            "steve",
+            "  forProvider:\n    username: steve\n    groupRef:\n      name: media\n",
+        );
+        let group = doc(
+            "Group",
+            "accounts",
+            "media",
+            "  forProvider:\n    name: media\n    usersRefs:\n      - name: steve\n",
+        );
+        // The user holds its group; the group's member list holds no user.
+        let with_user = load(&user);
+        let with_group = load(&group);
+        assert_eq!(blocked_by(&with_user, &with_group.items[0]), ["User steve"]);
+        assert!(blocked_by(&with_group, &with_user.items[0]).is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

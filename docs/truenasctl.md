@@ -198,7 +198,7 @@ resource under `DIR`, read from the box without a cluster. It only reads (the ro
 - Dataset old          removed: destroy tank/old on the box, recursive, data-bearing
 - Dataset photos       removed: refused: deleteOptions required; nothing destroyed, the resource would stick
 
-Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 0 undecidable, 1 paused, 3 removed (1 destroy, 1 refused), 1 in sync, 0 failed
+Plan: 1 to create, 1 to update, 0 drift not corrected, 0 missing, 1 waiting, 0 undecidable, 1 paused, 3 removed (1 destroy, 0 blocked, 1 refused), 1 in sync, 0 failed
 ```
 
 Field names carry a leading slash (`update: /compression`, `drift at /compression; policy
@@ -250,6 +250,12 @@ the operator's cleanup would do once it is removed:
   observe-only policy, or a kind that cannot be deleted).
 - `destroy ... on the box`: deleted, with the `deleteOptions` in force and `data-bearing` where
   the kind holds data.
+- `destroy ..., blocked by SmbShare media (still in the directory)`: the same destroy, held back:
+  the named resources are still in `DIR` and reference the removed one, so the operator keeps
+  it Terminating with `DependentsExist` and destroys nothing until they are removed too.
+  Counted as `blocked`, not `destroy`; `removal.blocked_by` in the JSON and YAML output. A
+  referrer removed in the same change does not block, and resources that exist only in the
+  cluster are not seen, as `diff` never reads it.
 - `refused: deleteOptions required ...`: a data-bearing kind under `deletionPolicy: Delete`
   without `deleteOptions`; nothing is destroyed and the resource sticks.
 - `paused: cleanup would not run ...`: stuck, as above.
