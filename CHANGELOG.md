@@ -14,6 +14,14 @@ one version.
   the pull request. `--base` also reads the resources at a git ref through gitoxide and reports
   what the removals since then would do, including destroys and refusals. `--format text|json|yaml`,
   `--verbose`, and `--exit-code` (exit 6 when there is something to do).
+- A resource being deleted waits for the resources that reference it. A `Dataset` with
+  `deletionPolicy: Delete` whose `SmbShare` still exists stays Terminating with
+  `Ready=False/DependentsExist`, naming the share, and is deleted from the box the moment the
+  last referrer leaves the cluster; before, the box removed the share along with the dataset and
+  the `SmbShare` resource was left describing something gone. Every `refs` and `parent` entry of
+  the overlay counts, unless marked `holds = false` (`Group.users`); the build fails when holding
+  references form a cycle. A delete that does not reach the box (`Orphan`) never waits. The CRDs
+  gain the condition reason, so upgrade them with the operator (the chart does both).
 - `NOTICE`, naming the copyright holder as The vcc.sh Authors. The `LICENSE` boilerplate,
   the README and the docs footer say the same.
 

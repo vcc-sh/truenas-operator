@@ -47,7 +47,7 @@ use crate::{
     kinds::RefKind,
     metrics::{ExternalAction, Metrics, ReconcileOutcome},
     provider::Providers,
-    refs::{KubeResolver, references, resolve_refs},
+    refs::{KubeResolver, Referrer, holding_references, references, resolve_refs},
     secrets::{KubeSecretResolver, Sensitive, redact, resolve_secret_refs, secrets_changed},
 };
 
@@ -105,6 +105,8 @@ pub async fn reconcile<K: External>(obj: Arc<K>, cc: Arc<Controlled<K>>) -> Resu
     let metrics = &cc.ctx.metrics;
     let outcome = match &result {
         Ok(Reconciled::Paused(_)) => ReconcileOutcome::Paused,
+        // Nothing was applied and nothing left: neither series moves.
+        Ok(Reconciled::Held(_)) => ReconcileOutcome::Ok,
         Ok(Reconciled::Done(_)) => {
             metrics.resource_reconciled(kind.clone(), &namespace, &name, SystemTime::now());
             ReconcileOutcome::Ok
@@ -128,12 +130,14 @@ enum Reconciled {
     Done(Action),
     /// The resource is leaving the cluster: cleanup ran, or it vanished under the finalizer.
     Gone(Action),
+    /// The resource is Terminating and waits for the resources that reference it.
+    Held(Action),
 }
 
 impl Reconciled {
     fn into_action(self) -> Action {
         match self {
-            Self::Paused(a) | Self::Done(a) | Self::Gone(a) => a,
+            Self::Paused(a) | Self::Done(a) | Self::Gone(a) | Self::Held(a) => a,
         }
     }
 }
@@ -161,6 +165,39 @@ async fn reconcile_inner<K: External>(
     }
 
     let deleting = obj.meta().deletion_timestamp.is_some();
+    // Decided before the finalizer helper runs: it removes the finalizer after any cleanup that
+    // returns `Ok`, and a wait is not a failure.
+    if deleting && obj.finalizers().iter().any(|f| f == FINALIZER) {
+        match held_by::<K>(&obj, &cc.ctx).await {
+            Ok(referrers) if referrers.is_empty() => {}
+            Ok(referrers) => {
+                let message = dependents_message(&referrers);
+                info!(dependents = %summarize_referrers(&referrers), "waiting for dependents");
+                let held = Condition::new(
+                    ConditionType::Ready,
+                    false,
+                    Reason::DependentsExist,
+                    message,
+                );
+                // Only `Ready` changes: what the last reconcile said about the box still holds.
+                let mut conditions =
+                    merge_conditions(obj.conditions(), vec![held], obj.meta().generation);
+                conditions.extend(
+                    obj.conditions()
+                        .iter()
+                        .filter(|c| c.type_ != ConditionType::Ready)
+                        .cloned(),
+                );
+                conditions.sort_by_key(|c| c.type_);
+                write_status(&api, &obj.name_any(), json!({ "conditions": conditions })).await?;
+                return Ok(Reconciled::Held(Action::requeue(WAIT_FOR_REFERENCE)));
+            }
+            Err(e) => {
+                record_error(&api, &obj, &e).await;
+                return Err(e);
+            }
+        }
+    }
     let result = finalizer(&api, FINALIZER, obj.clone(), |event| {
         let cc = cc.clone();
         let api = api.clone();
@@ -176,18 +213,7 @@ async fn reconcile_inner<K: External>(
                 }
             };
             if let Err(e) = &outcome {
-                let conditions = vec![Condition::new(
-                    ConditionType::Synced,
-                    false,
-                    reason_for(e),
-                    e.to_string(),
-                )];
-                if let Err(w) =
-                    write_managed_status(&api, &obj, None, obj.external_name(), conditions, None)
-                        .await
-                {
-                    warn!(error = %w, "could not record reconcile error");
-                }
+                record_error(&api, &obj, e).await;
             }
             outcome
         }
@@ -200,6 +226,22 @@ async fn reconcile_inner<K: External>(
         cc.ctx.failures.lock().remove(&key);
     }
     outcome
+}
+
+/// Report a failed reconcile on the resource; a failure to do so is logged, the reconcile's
+/// own error is what the caller returns.
+async fn record_error<K: Managed>(api: &Api<K>, obj: &K, err: &Error) {
+    let conditions = vec![Condition::new(
+        ConditionType::Synced,
+        false,
+        reason_for(err),
+        err.to_string(),
+    )];
+    if let Err(w) =
+        write_managed_status(api, obj, None, obj.external_name(), conditions, None).await
+    {
+        warn!(error = %w, "could not record reconcile error");
+    }
 }
 
 /// The condition reason a failed reconcile reports: the specific ones users act on by name,
@@ -686,6 +728,73 @@ pub fn cleanup_decision(
     }
 }
 
+/// Whether a cleanup with this decision would call the box: a delete of an object the
+/// resource knows by external name. Only such a cleanup waits for dependents; an orphaned or
+/// refused one touches nothing a dependent relies on.
+pub fn reaches_the_box(decision: &Cleanup, external: Option<&str>) -> bool {
+    match decision {
+        Cleanup::Delete(_) => external.is_some(),
+        Cleanup::Orphan | Cleanup::Refuse => false,
+    }
+}
+
+/// The resources that keep a Terminating `obj` from being deleted on the box: every resource
+/// in its namespace with a holding reference to it, when its cleanup would call the box;
+/// nobody otherwise.
+async fn held_by<K: External>(obj: &K, ctx: &Context) -> Result<Vec<Referrer>, Error> {
+    // A kind nothing refers to has no `RefKind`.
+    let Ok(kind) = K::kind(&()).parse::<RefKind>() else {
+        return Ok(Vec::new());
+    };
+    if K::METHODS.delete.is_none() {
+        return Ok(Vec::new());
+    }
+    let options = obj.delete_options().map(serde_json::to_value).transpose()?;
+    let decision = cleanup_decision(
+        obj.deletion_policy(),
+        obj.management_policies(),
+        K::DATA_BEARING,
+        options.as_ref(),
+        K::OBSERVE_ONLY,
+    );
+    if !reaches_the_box(&decision, obj.external_name().as_deref()) {
+        return Ok(Vec::new());
+    }
+    let namespace = obj.namespace().unwrap_or_default();
+    Ok(kind
+        .referrers(&ctx.kube, &namespace, &obj.name_any())
+        .await?)
+}
+
+/// How many dependents a condition names before it counts the rest.
+const MAX_DEPENDENTS_NAMED: usize = 10;
+
+/// `SmbShare media, SmbShare films and 3 more`.
+fn summarize_referrers(referrers: &[Referrer]) -> String {
+    let named: Vec<String> = referrers
+        .iter()
+        .take(MAX_DEPENDENTS_NAMED)
+        .map(Referrer::to_string)
+        .collect();
+    match referrers.len().saturating_sub(MAX_DEPENDENTS_NAMED) {
+        0 => named.join(", "),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
+/// The `DependentsExist` message: who holds the resource, and the two ways out.
+pub fn dependents_message(referrers: &[Referrer]) -> String {
+    let (verb, them) = match referrers {
+        [_] => ("references", "it"),
+        _ => ("reference", "them"),
+    };
+    format!(
+        "{} still {verb} this resource; delete {them} first or switch this resource to \
+         deletionPolicy: Orphan",
+        summarize_referrers(referrers)
+    )
+}
+
 async fn cleanup<K: External>(obj: &K, cc: &Controlled<K>) -> Result<Action, Error> {
     if K::METHODS.delete.is_none() {
         debug!("kind has no delete; leaving the box object");
@@ -1030,6 +1139,39 @@ pub(crate) fn watch_referenced<K: External, R: Managed>(
     )
 }
 
+/// Re-reconcile a Terminating `T` whenever an `R` holding a reference to it changes or is
+/// deleted (the delete event carries the last known `R`), so a `T` waiting for its dependents
+/// goes when the last one does rather than at the next requeue. `kind` is `T`'s.
+pub(crate) fn watch_referrer<T: External, R: Kind>(
+    controller: Controller<T>,
+    kube: &kube::Client,
+    kind: RefKind,
+) -> Controller<T> {
+    let store = controller.store();
+    controller.watches(
+        Api::<R>::all(kube.clone()),
+        watcher::Config::default(),
+        move |referrer: R| {
+            let Some(namespace) = referrer.namespace() else {
+                return Vec::new();
+            };
+            let params = serde_json::to_value(referrer.for_provider()).unwrap_or_default();
+            holding_references::<R>(&params)
+                .into_iter()
+                .filter(|(k, _)| *k == kind)
+                .map(|(_, name)| ObjectRef::<T>::new(&name).within(&namespace))
+                // Only a Terminating target is waiting for anything. One the store has not
+                // seen Terminating yet is reconciled by its own event.
+                .filter(|target| {
+                    store
+                        .get(target)
+                        .is_some_and(|t| t.meta().deletion_timestamp.is_some())
+                })
+                .collect()
+        },
+    )
+}
+
 /// Run the controller for one kind until `shutdown` is cancelled (in-flight reconciles finish
 /// first) or its watch stream ends.
 pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: CancellationToken) {
@@ -1045,6 +1187,9 @@ pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: Cancellati
     });
     for kind in referenced {
         controller = kind.watch(controller, &ctx.kube);
+    }
+    if let Ok(own) = K::kind(&()).parse::<RefKind>() {
+        controller = own.watch_referrers(controller, &ctx.kube);
     }
     // A changed ProviderConfig (new box, rotated key) re-reconciles what uses it.
     let store = controller.store();
@@ -1096,6 +1241,53 @@ mod tests {
 
     fn all() -> ManagementPolicies {
         ManagementPolicies::default()
+    }
+
+    #[test]
+    fn only_a_delete_of_a_known_object_waits_for_dependents() {
+        assert!(reaches_the_box(&Cleanup::Delete(None), Some("tank/media")));
+        assert!(reaches_the_box(
+            &Cleanup::Delete(Some(json!({"recursive": true}))),
+            Some("tank/media")
+        ));
+        // Never created or adopted: there is nothing to delete, so nothing to protect.
+        assert!(!reaches_the_box(&Cleanup::Delete(None), None));
+        assert!(!reaches_the_box(&Cleanup::Orphan, Some("tank/media")));
+        assert!(!reaches_the_box(&Cleanup::Refuse, Some("tank/media")));
+    }
+
+    fn referrer(kind: &'static str, name: &str) -> Referrer {
+        Referrer {
+            kind: kind.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn the_dependents_message_names_them_and_caps_the_list() {
+        assert_eq!(
+            dependents_message(&[referrer("SmbShare", "media")]),
+            "SmbShare media still references this resource; delete it first or switch this \
+             resource to deletionPolicy: Orphan"
+        );
+        assert_eq!(
+            dependents_message(&[referrer("SmbShare", "media"), referrer("Dataset", "films")]),
+            "SmbShare media, Dataset films still reference this resource; delete them first or \
+             switch this resource to deletionPolicy: Orphan"
+        );
+        let many: Vec<Referrer> = (0..13)
+            .map(|i| referrer("Snapshot", &format!("s{i}")))
+            .collect();
+        let message = dependents_message(&many);
+        assert!(
+            message.starts_with("Snapshot s0, Snapshot s1, "),
+            "{message}"
+        );
+        assert!(
+            message.contains("Snapshot s9 and 3 more still reference"),
+            "{message}"
+        );
+        assert!(!message.contains("s10"), "{message}");
     }
 
     #[test]

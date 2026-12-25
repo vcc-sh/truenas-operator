@@ -20,7 +20,7 @@ Every managed resource carries three conditions, in the shape of `metav1.Conditi
 | Condition | True | False, with reason |
 |---|---|---|
 | `Synced` | The last reconcile completed. | `ReconcileError`: the message is the error (API error, a role the key lacks, invalid `forProvider`, ProviderConfig or Secret missing). `ReconcilePaused`: the resource is paused. `Conflict`: two singleton resources name the same box. `DeleteOptionsRequired`: a data-bearing delete without `deleteOptions`. `JobPending`: a create's job is still running. `ApiVersionUnsupported`: the box does not serve the pinned API. `ObserveOnly`: a write asked of an observe-only kind. `HookFailed`: the after-update call failed. |
-| `Ready` | The object exists on the box and its external name is known. | `Unavailable`: no object and `Create` not allowed. `ReferenceNotReady`: a `…Ref` or `…SecretRef` cannot be resolved yet. `CreateIncomplete`: a create's outcome was lost (see below). |
+| `Ready` | The object exists on the box and its external name is known. | `Unavailable`: no object and `Create` not allowed. `ReferenceNotReady`: a `…Ref` or `…SecretRef` cannot be resolved yet. `CreateIncomplete`: a create's outcome was lost (see below). `DependentsExist`: the resource is being deleted and other resources still reference it. |
 | `UpToDate` | The box matches `forProvider`. | `UpdateNotAllowed`: it differs and `Update` is not allowed; the message lists the paths. `Drift`: it still differs after an update, usually because the box normalised a value. |
 
 `status.externalName` is the box's id, `status.atProvider` the box's entry as last seen (secrets
@@ -62,6 +62,9 @@ without a single write.
   not; they are seen at the next poll.
 - **Waiting on a reference.** `ReferenceNotReady` requeues in 30 s, and the watch on the
   referenced kind usually wakes it sooner.
+- **Waiting for dependents.** `DependentsExist` requeues in 30 s, and the watch on the
+  referring kinds wakes it when one of them is deleted. A referrer edited to point elsewhere
+  is seen at the requeue.
 - **Jobs.** A create whose job is still running is checked every 30 s.
 - **Errors.** Exponential backoff from 5 s to 10 min per object.
 - **Shutdown.** SIGTERM lets in-flight reconciles finish (within the pod's grace period); a
@@ -133,6 +136,13 @@ those is done, which is the point.
 `deletionPolicy: Delete` was set without `spec.deleteOptions`. Add the options (`recursive`,
 `force`, `remove_ix_volumes`, …) to let the delete happen, or switch the policy to `Orphan` to
 let the resource go and keep the object.
+
+**A resource stays `Terminating` with `Ready=False/DependentsExist`.** Its delete would remove
+the object from the box, and the resources named in the message still reference it (a share on
+a dataset, a child dataset, a user in a group). Delete those first and the resource goes by
+itself; or switch it to `deletionPolicy: Orphan` to let it go and keep the object on the box.
+Deleting a dataset and its shares together, as a GitOps prune does, needs nothing: the dataset
+waits for the shares and then goes.
 
 **`Synced=False/Conflict`.** Two resources of a settings kind in one namespace name the same
 `ProviderConfig`. The box is left alone until one is removed.

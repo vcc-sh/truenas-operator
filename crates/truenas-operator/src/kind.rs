@@ -88,6 +88,8 @@ pub struct Ref {
     pub format: Option<&'static str>,
     /// The field is a list and the sibling a list of names.
     pub list: bool,
+    /// A resource with this reference keeps the referenced one from being deleted on the box.
+    pub holds: bool,
 }
 
 /// A call made after a successful update because the update alone does not take effect; the

@@ -196,6 +196,9 @@ pub enum Reason {
     ObserveOnly,
     /// The update succeeded but a hook after it (`ui-restart`, `service-reload`) failed.
     HookFailed,
+    /// The resource is being deleted and its delete would reach the box, but other resources
+    /// still reference it; it waits until they are gone.
+    DependentsExist,
 }
 
 /// The CRD with `managementPolicies` narrowed to `Observe` when the kind is observe-only; the

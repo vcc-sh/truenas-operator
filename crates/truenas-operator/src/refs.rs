@@ -2,9 +2,9 @@
 //! ids the API expects. The kind's [`Kind::REFS`] table says which field each sibling fills and
 //! how; the parent reference prefixes `name` with the parent's external name.
 
-use std::future::Future;
+use std::{borrow::Cow, future::Future};
 
-use kube::Api;
+use kube::{Api, ResourceExt, api::ListParams};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -144,9 +144,20 @@ pub async fn resolve_refs<K: Kind>(
 /// Every `(kind, name)` referenced under `value`, for watching the resources a kind depends on.
 /// Malformed references do not count here; [`resolve_refs`] reports them.
 pub fn references<K: Kind>(value: &Value) -> Vec<(RefKind, String)> {
+    references_where::<K>(value, |_| true)
+}
+
+/// The references under `value` that keep their target from being deleted on the box: every
+/// [`Ref`] with `holds`, and the parent.
+pub fn holding_references<K: Kind>(value: &Value) -> Vec<(RefKind, String)> {
+    references_where::<K>(value, |r| r.holds)
+}
+
+fn references_where<K: Kind>(value: &Value, keep: impl Fn(&Ref) -> bool) -> Vec<(RefKind, String)> {
     let mut out = Vec::new();
     let refs = K::REFS
         .iter()
+        .filter(|r| keep(r))
         .map(|r: &Ref| (r.pointer, r.sibling, r.kind, r.list));
     let parent = K::PARENT.map(|k| ("/name", "parentRef", k, false));
     for (pointer, sibling, kind, list) in refs.chain(parent) {
@@ -159,6 +170,56 @@ pub fn references<K: Kind>(value: &Value) -> Vec<(RefKind, String)> {
         }
     }
     out
+}
+
+/// A resource holding a reference to another, as a condition or a log line names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Referrer {
+    pub kind: Cow<'static, str>,
+    pub name: String,
+}
+
+impl std::fmt::Display for Referrer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.kind, self.name)
+    }
+}
+
+/// Whether the `R` called `referrer`, with this `forProvider`, holds a reference to the `kind`
+/// called `name`. A resource naming itself (a `Dataset` whose `parentRef` is its own name) does
+/// not count: it would wait for itself forever.
+pub fn holds<R: Kind>(referrer: &str, for_provider: &Value, kind: RefKind, name: &str) -> bool {
+    let itself = referrer == name && R::kind(&()) == <&'static str>::from(kind);
+    !itself
+        && holding_references::<R>(for_provider)
+            .iter()
+            .any(|(k, n)| *k == kind && n == name)
+}
+
+/// Append the `R`s in `namespace` that hold a reference to the `kind` called `name`.
+///
+/// A quorum list, not a reflector store: a store that has not synced yet (the operator just
+/// started) or has not dropped a deleted referrer yet would answer for a moment that is not now.
+pub(crate) async fn referrers_among<R: Kind>(
+    client: &kube::Client,
+    namespace: &str,
+    kind: RefKind,
+    name: &str,
+    out: &mut Vec<Referrer>,
+) -> Result<(), kube::Error> {
+    let api: Api<R> = Api::namespaced(client.clone(), namespace);
+    for obj in api.list(&ListParams::default()).await? {
+        // A `forProvider` that does not serialize holds no reference anyone could resolve.
+        let held = serde_json::to_value(obj.for_provider())
+            .is_ok_and(|params| holds::<R>(&obj.name_any(), &params, kind, name));
+        if held {
+            out.push(Referrer {
+                kind: R::kind(&()),
+                name: obj.name_any(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Resolves references through the Kubernetes API, in one namespace.
@@ -199,7 +260,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::kinds::{Dataset, SmbShare, User};
+    use crate::kinds::{Dataset, Group, SmbShare, User};
 
     struct Table(Vec<(RefKind, &'static str, &'static str)>);
 
@@ -265,6 +326,40 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[test]
+    fn a_non_holding_reference_is_a_reference_but_holds_nothing() {
+        let group = json!({"name": "media", "userRefs": [{"name": "steve"}]});
+        assert_eq!(
+            references::<Group>(&group),
+            [(RefKind::User, "steve".to_string())]
+        );
+        assert!(holding_references::<Group>(&group).is_empty());
+        assert!(!holds::<Group>("media", &group, RefKind::User, "steve"));
+
+        let user = json!({"groupRef": {"name": "media"}, "groupRefs": [{"name": "adm"}]});
+        assert!(holds::<User>("steve", &user, RefKind::Group, "media"));
+        assert!(holds::<User>("steve", &user, RefKind::Group, "adm"));
+        assert!(!holds::<User>("steve", &user, RefKind::Group, "ops"));
+        // Same name, another kind: the name alone decides nothing.
+        assert!(!holds::<User>("steve", &user, RefKind::Dataset, "media"));
+    }
+
+    #[test]
+    fn a_child_holds_its_parent_and_nothing_holds_itself() {
+        let child = json!({"name": "films", "parentRef": {"name": "media"}});
+        assert!(holds::<Dataset>("films", &child, RefKind::Dataset, "media"));
+        let own = json!({"name": "media", "parentRef": {"name": "media"}});
+        assert!(!holds::<Dataset>("media", &own, RefKind::Dataset, "media"));
+        // A share called like the dataset it sits on is another resource, and holds it.
+        let share = json!({"name": "media", "pathRef": {"name": "media"}});
+        assert!(holds::<SmbShare>(
+            "media",
+            &share,
+            RefKind::Dataset,
+            "media"
+        ));
     }
 
     #[test]
