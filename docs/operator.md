@@ -82,7 +82,7 @@ rejected at `kubectl apply`. Fields the entry never reports back (`create_ancest
 
 | Condition | True | False reasons |
 |---|---|---|
-| `Ready` | the box object exists | `Unavailable` (no object and no Create policy), `ReferenceNotReady`, `CreateIncomplete` |
+| `Ready` | the box object exists | `Unavailable` (no object and no Create policy), `ReferenceNotReady`, `CreateIncomplete`, `DependentsExist` (being deleted, still referenced) |
 | `Synced` | the last reconcile completed | `ReconcilePaused`, `ReconcileError`, `Conflict`, `DeleteOptionsRequired`, `JobPending`, `ApiVersionUnsupported` |
 | `UpToDate` | the box object matches `forProvider` | `Drift` (differs after an update), `UpdateNotAllowed` (differs and Update is not allowed) |
 
@@ -159,6 +159,14 @@ Deleting a resource never deletes the box object unless the resource asked for i
 removes the extent's backing file, `false` keeps it, and either satisfies the data-bearing check.
 Kinds that have no delete on the box (the settings singletons, `SystemService`, `Disk`) are
 always orphaned.
+
+A resource that others reference is not deleted from the box while they exist. Delete a
+`Dataset` whose `SmbShare` is still there and the dataset stays `Terminating` with
+`Ready=False/DependentsExist`, its message naming the share; delete the share and the dataset
+follows at once. This holds for every reference (`pathRef`, `datasetRef`, `parentRef`,
+`groupRef`, `vmRef`, …) except a `Group`'s `usersRefs`, which only mirrors the users' own
+references. It applies only when the delete would reach the box: a resource with
+`deletionPolicy: Orphan` goes immediately.
 
 ### Annotations
 

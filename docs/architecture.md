@@ -154,7 +154,9 @@ flowchart LR
     DEL([resource deleted]) --> Q{deletionPolicy: Delete<br/>and Delete allowed<br/>and the kind has a delete?}
     Q -- yes --> DB{data-bearing kind?}
     DB -- "yes, deleteOptions absent" --> HOLD[Synced=False/DeleteOptionsRequired<br/>stays Terminating] --> DEL
-    DB -- "no, or options given" --> API["delete on the box<br/>(gone by a query counts as done;<br/>any other failure stays Terminating)"] --> F[remove finalizer]
+    DB -- "no, or options given" --> DEP{another resource<br/>still references it?}
+    DEP -- yes --> WAIT[Ready=False/DependentsExist<br/>stays Terminating] --> DEL
+    DEP -- no --> API["delete on the box<br/>(gone by a query counts as done;<br/>any other failure stays Terminating)"] --> F[remove finalizer]
     Q -- no --> O[orphan: box untouched] --> F
 ```
 
@@ -164,6 +166,17 @@ removes anything from the box unless the resource said it may. A data-bearing ki
 `spec.deleteOptions`, the delete method's own options, so what the delete destroys was spelled
 out rather than defaulted. Kinds with no delete on the box (the settings singletons,
 `SystemService`, `Disk`) are always orphaned.
+
+A delete that would reach the box waits while any resource in the namespace still references
+the one being deleted: an `SmbShare` on a `Dataset`, a child `Dataset` under its parent, a
+`User` in a `Group`. The box would otherwise remove the share along with the dataset (or refuse
+the delete), and the share's resource would be left describing something that is gone. The
+resource reports `Ready=False/DependentsExist` naming the referrers, read from the API server
+at that moment, and is reconciled again the moment one of them changes or leaves, with a 30 s
+requeue as the fallback. Every `refs` and `parent` entry of the overlay counts unless it says
+`holds = false` (`Group.users` mirrors `User.group` and holds nothing); the build fails if
+holding references form a cycle between kinds. An orphaned or refused delete does not wait:
+nothing on the box changes, so nothing can be taken from under a dependent.
 
 ## Management policies
 

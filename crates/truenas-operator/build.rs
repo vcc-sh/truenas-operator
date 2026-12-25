@@ -20,6 +20,9 @@ const KINDS: &str = "kinds.toml";
 const SECRETS: &str = "../truenas-api/secrets.toml";
 const PRESERVE: &str = "x-kubernetes-preserve-unknown-fields";
 
+#[path = "build/cycle.rs"]
+mod cycle;
+
 fn main() {
     let spec = env::var("TRUENAS_API_SPEC").unwrap_or_else(|_| DEFAULT_SPEC.to_string());
     for p in [spec.as_str(), KINDS, SECRETS] {
@@ -69,6 +72,36 @@ fn main() {
         );
     }
 
+    // Holding references: who waits for whom on delete. `holders[T]` are the kinds whose
+    // resources keep a `T` from being deleted on the box.
+    let mut holds: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut holders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (k, built) in &bodies {
+        let targets = built
+            .refs
+            .iter()
+            .filter(|r| r.holds)
+            .map(|r| &r.kind)
+            .chain(&built.parent);
+        for target in targets {
+            holds
+                .entry(k.kind.clone())
+                .or_default()
+                .insert(target.clone());
+            holders
+                .entry(target.clone())
+                .or_default()
+                .insert(k.kind.clone());
+        }
+    }
+    if let Some(cycle) = cycle::holding_cycle(&holds) {
+        panic!(
+            "kinds.toml: holding references form a cycle ({}): resources deleted together would \
+             each wait for the other; mark one of the references `holds = false`",
+            cycle.join(" -> ")
+        );
+    }
+
     out.push_str("/// A kind other kinds refer to by resource name.\n");
     out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::strum::IntoStaticStr, ::strum::Display, ::strum::EnumString)]\n");
     out.push_str("pub enum RefKind {\n");
@@ -102,6 +135,30 @@ fn main() {
     out.push_str("    pub fn watch<K: crate::external::External>(self, controller: ::kube::runtime::Controller<K>, kube: &::kube::Client) -> ::kube::runtime::Controller<K> {\n        match self {\n");
     for r in &ref_kinds {
         out.push_str(&format!("            Self::{r} => crate::reconcile::watch_referenced::<K, {r}>(controller, kube, self),\n"));
+    }
+    out.push_str("        }\n    }\n\n");
+    let none = BTreeSet::new();
+    out.push_str("    /// The resources in `namespace` holding a reference to the one of this kind called `name`, across every kind whose overlay entry has a holding reference to it, read from the API server.\n");
+    out.push_str("    pub async fn referrers(self, kube: &::kube::Client, namespace: &str, name: &str) -> Result<Vec<crate::refs::Referrer>, ::kube::Error> {\n        let mut out = Vec::new();\n        match self {\n");
+    for r in &ref_kinds {
+        out.push_str(&format!("            Self::{r} => {{\n"));
+        for holder in holders.get(r).unwrap_or(&none) {
+            out.push_str(&format!("                crate::refs::referrers_among::<{holder}>(kube, namespace, self, name, &mut out).await?;\n"));
+        }
+        out.push_str("            }\n");
+    }
+    out.push_str("        }\n        Ok(out)\n    }\n\n");
+    out.push_str("    /// Re-reconcile a Terminating `T` (the kind `self` names) whenever a resource holding a reference to it changes or leaves the cluster.\n");
+    out.push_str("    pub fn watch_referrers<T: crate::external::External>(self, controller: ::kube::runtime::Controller<T>, kube: &::kube::Client) -> ::kube::runtime::Controller<T> {\n        match self {\n");
+    for r in &ref_kinds {
+        // One call around the other, the controller threaded through.
+        let chain = holders.get(r).unwrap_or(&none).iter().fold(
+            "controller".to_string(),
+            |inner, holder| {
+                format!("crate::reconcile::watch_referrer::<T, {holder}>({inner}, kube, self)")
+            },
+        );
+        out.push_str(&format!("            Self::{r} => {chain},\n"));
     }
     out.push_str("        }\n    }\n}\n\n");
 
@@ -202,6 +259,9 @@ enum RefEntry {
     Full {
         kind: String,
         format: Option<String>,
+        /// Whether a resource with this reference keeps the referenced one from being deleted
+        /// on the box. `false` for a reference that mirrors the other side's (`Group.users`).
+        holds: Option<bool>,
     },
 }
 
@@ -215,6 +275,12 @@ impl RefEntry {
         match self {
             RefEntry::Kind(_) => None,
             RefEntry::Full { format, .. } => format.as_deref(),
+        }
+    }
+    fn holds(&self) -> bool {
+        match self {
+            RefEntry::Kind(_) => true,
+            RefEntry::Full { holds, .. } => holds.unwrap_or(true),
         }
     }
 }
@@ -241,6 +307,7 @@ struct BuiltRef {
     kind: String,
     format: Option<String>,
     list: bool,
+    holds: bool,
 }
 
 struct Built {
@@ -541,6 +608,10 @@ fn build_kind(
                 has("name"),
                 "kinds.toml: {label}: a parent ref needs a `name` field"
             );
+            assert!(
+                entry.holds(),
+                "kinds.toml: {label}: a parent ref always holds; deleting the parent destroys the child"
+            );
             parent = Some(kind.clone());
             add_sibling(
                 &mut body,
@@ -577,6 +648,7 @@ fn build_kind(
             kind,
             format: entry.format().map(str::to_string),
             list,
+            holds: entry.holds(),
         });
     }
 
@@ -1253,7 +1325,7 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
         .iter()
         .map(|r| {
             format!(
-                "Ref {{ pointer: {}, sibling: {}, kind: RefKind::{}, format: {}, list: {} }}",
+                "Ref {{ pointer: {}, sibling: {}, kind: RefKind::{}, format: {}, list: {}, holds: {} }}",
                 lit(&r.pointer),
                 lit(&r.sibling),
                 r.kind,
@@ -1261,7 +1333,8 @@ fn render_kind(k: &KindEntry, b: &Built) -> String {
                     .as_ref()
                     .map(|f| format!("Some({})", lit(f)))
                     .unwrap_or("None".into()),
-                r.list
+                r.list,
+                r.holds
             )
         })
         .collect();

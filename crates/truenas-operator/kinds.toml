@@ -1,8 +1,10 @@
 # The resource surface: one entry per kind the operator manages, read with the API dump by
 # `scripts/coverage.py` (docs/coverage.md) and, from milestone 3, by the operator build.
 # Only what can be read off the dump is filled in while a kind is `planned`; the rest of the
-# vocabulary arrives with its implementation: `refs` (API field -> kind, or `{ kind, format }`;
-# `parent` prefixes `name` with the parent's external name), `secrets` (dotted body fields that
+# vocabulary arrives with its implementation: `refs` (API field -> kind, or `{ kind, format, holds }`;
+# `parent` prefixes `name` with the parent's external name; a referenced resource is not deleted
+# on the box while a resource referencing it exists, unless the reference says `holds = false`,
+# and the build fails when holding references form a cycle), `secrets` (dotted body fields that
 # come from a `…SecretRef`), `unordered` (lists the box stores as sets), `ignore` (body fields
 # the entry never shows), `compare` (`zfs-property`, `id-of`, `normalized:path|casefold|size|san`,
 # `custom`; ZFS properties and `format: date-time` fields are inferred), `match_by` (entry fields
@@ -537,7 +539,7 @@ create   = "group.create"
 update   = "group.update"
 delete   = "group.delete"
 entry    = "GroupEntry"
-refs      = { users = "User" }
+refs      = { users = { kind = "User", holds = false } }
 unordered = ["users"]
 match_by  = ["name"]
 delete_options = "GroupDeleteOptions"
