@@ -22,6 +22,11 @@ one version.
   the overlay counts, unless marked `holds = false` (`Group.users`); the build fails when holding
   references form a cycle. A delete that does not reach the box (`Orphan`) never waits. The CRDs
   gain the condition reason, so upgrade them with the operator (the chart does both).
+- `truenasctl diff --base` reports a destroy that resources still in the directory hold back:
+  `destroy tank/media on the box, ..., blocked by SmbShare media (still in the directory)`,
+  with `removal.blocked_by` in the JSON and YAML output and a `blocked` count in the summary
+  (`N removed (N destroy, N blocked, N refused)`; a blocked destroy is no longer counted under
+  `destroy`).
 - `NOTICE`, naming the copyright holder as The vcc.sh Authors. The `LICENSE` boilerplate,
   the README and the docs footer say the same.
 
